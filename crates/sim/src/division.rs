@@ -7,12 +7,16 @@
 //!   equipment (not multiplied by the amount needed), summed over the types, then multiplied by `1 + modifier` where
 //!   the sub-unit writes the same key (`soft_attack = -0.5` means half). Sub-unit sizes (`max_strength`,
 //!   `max_organisation`, `combat_width`, ...) are absolute values of the battalion;
-//! - a division sums its battalions, except organisation (average), armor and piercing (a weight of
-//!   `NDefines.NMilitary.ARMOR_VS_AVERAGE` on the highest value, the rest on the average), hardness (average of the
-//!   line battalions) and speed (the slowest battalion that affects speed).
+//! - `battalion_mult = { category = X <stat> = N add = yes }` written on a sub-unit changes every battalion of the
+//!   division whose categories include `X`: `add = yes` adds `N` (verified by O3, engineer entrenchment), otherwise
+//!   the stat is multiplied by `1 + N` (guess);
+//! - a division sums its battalions, except organisation (average over line battalions and support companies,
+//!   verified by O3), armor and piercing (a weight of `NDefines.NMilitary.ARMOR_VS_AVERAGE` on the highest value,
+//!   the rest on the average), hardness (average of the line battalions) and speed (the slowest battalion that
+//!   affects speed).
 //!
-//! Not applied yet: technology, doctrine and country modifiers (they need the script layer, M5), `battalion_mult`
-//! (support companies boosting other battalions), terrain blocks, reliability, experience.
+//! Not applied yet: technology, doctrine and country modifiers (they need the script layer, M5), terrain blocks,
+//! reliability, recovery rate, experience. `battalion_mult` keys that are none of the stats here are ignored.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -206,12 +210,32 @@ pub fn division(
     let stats = |slots: &[TemplateSlot]| -> Result<Vec<BattalionStats>, DivisionError> {
         slots.iter().map(|s| battalion(units, equipment, &s.sub_unit, choice)).collect()
     };
-    let line = stats(&template.regiments)?;
-    let support = stats(&template.support)?;
-    let all: Vec<BattalionStats> = line.iter().chain(&support).cloned().collect();
-    if all.is_empty() {
+    let mut line = stats(&template.regiments)?;
+    let mut support = stats(&template.support)?;
+    if line.is_empty() && support.is_empty() {
         return Err(DivisionError::Empty);
     }
+
+    // `battalion_mult` of every battalion, applied in template order (line battalions, then support companies).
+    let sources: Vec<&str> = template.regiments.iter().chain(&template.support).map(|s| s.sub_unit.as_str()).collect();
+    for source in sources {
+        let Some(def) = units.sub_units.get(source) else { continue };
+        for mult in &def.battalion_mult {
+            for target in line.iter_mut().chain(support.iter_mut()) {
+                let in_category =
+                    units.sub_units.get(&target.sub_unit).is_some_and(|t| t.categories.contains(&mult.category));
+                if !in_category {
+                    continue;
+                }
+                for (key, value) in &mult.values {
+                    if let Some(stat) = stat_mut(target, key) {
+                        *stat = if mult.add { *stat + *value } else { *stat * (Fixed::ONE + *value) };
+                    }
+                }
+            }
+        }
+    }
+    let all: Vec<BattalionStats> = line.iter().chain(&support).cloned().collect();
 
     let sum = |f: fn(&BattalionStats) -> Fixed| all.iter().fold(Fixed::ZERO, |acc, b| acc + f(b));
     let max = |f: fn(&BattalionStats) -> Fixed| all.iter().map(f).max().unwrap_or(Fixed::ZERO);
@@ -248,6 +272,32 @@ pub fn division(
         weight: sum(|b| b.weight),
         supply_consumption: sum(|b| b.supply_consumption),
         battalions: all,
+    })
+}
+
+/// The battalion stat a `battalion_mult` key names (sub-unit and equipment key names), if we model it.
+fn stat_mut<'a>(b: &'a mut BattalionStats, key: &str) -> Option<&'a mut Fixed> {
+    Some(match key {
+        "soft_attack" => &mut b.soft_attack,
+        "hard_attack" => &mut b.hard_attack,
+        "air_attack" => &mut b.air_attack,
+        "defense" => &mut b.defense,
+        "breakthrough" => &mut b.breakthrough,
+        "ap_attack" => &mut b.piercing,
+        "armor_value" => &mut b.armor,
+        "hardness" => &mut b.hardness,
+        "max_strength" => &mut b.hp,
+        "max_organisation" => &mut b.organisation,
+        "combat_width" => &mut b.combat_width,
+        "manpower" => &mut b.manpower,
+        "suppression" => &mut b.suppression,
+        "recon" => &mut b.recon,
+        "entrenchment" => &mut b.entrenchment,
+        "initiative" => &mut b.initiative,
+        "weight" => &mut b.weight,
+        "supply_consumption" => &mut b.supply_consumption,
+        "maximum_speed" => return b.speed.as_mut(),
+        _ => return None,
     })
 }
 

@@ -1,0 +1,31 @@
+# ClauseFree oracle scenario O2: one division of six infantry battalions, no support companies, standing in
+# province 1891 (Sokoto, state 902, owner ENG).
+# CF_ORACLE_INF6_A (ENG side) and CF_ORACLE_INF6_B (FRA side) stand in neighbouring provinces (map/provinces.bmp, 49
+# border pixels), both plains (map/definition.csv), no river pixel on the shared border (map/rivers.bmp), no line in
+# map/adjacencies.csv, no forts (history/states), January 19-33 C with no snow or rain
+# (map/strategicregions/140-Sub-Sarhan Africa.txt). Each side stands in its own country: combat_analyzer refused
+# units in one province and units in two provinces of a neutral country ("Failed to start combat, are the oob units
+# not next to eachother?", observed 2026-11-22).
+
+division_template = {
+	name = "CF Oracle INF6"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+		infantry = { x = 0 y = 2 }
+		infantry = { x = 1 y = 0 }
+		infantry = { x = 1 y = 1 }
+		infantry = { x = 1 y = 2 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF Oracle INF6 A"
+		location = 1891
+		division_template = "CF Oracle INF6"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+}

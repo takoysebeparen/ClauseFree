@@ -534,25 +534,40 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   (`.github/workflows/ci.yml`) reproduces them on Linux, Windows and macOS (ARM), first on commit `42359e1`.
 
 ### Division statistics
-- Status: wiki-only (rules), numbers from the files; oracle scenario O3 (`oracle/README.md`) is to confirm them
+- Status: **verified** (oracle O3 and O3b, revision `8873ec77`, 2026-11-22) for two templates of Germany at game
+  start; other templates and the effect of technology are still to be checked
 - Source: community wiki, "Division" (https://hoi4.paradoxwikis.com/Division, read 2026-11-21): organisation is the
   average of the battalions; armor and piercing are 40% of the highest battalion plus 60% of the average of all
   battalions and companies; hardness is the average of the line battalions. `NDefines.NMilitary.ARMOR_VS_AVERAGE =
   0.4` ("how to weight in highest armor & pen vs the division average") gives the 40%. Sub-unit values written with
   the same key as an equipment stat are factors on the equipment (see "Sub-unit stats are modifiers on top of
-  equipment").
+  equipment"). `battalion_mult = { category = X <stat> = N add = yes }` (e.g. `common/units/engineer.txt`) changes
+  other battalions of category `X`.
+- Oracle O3: the division designer (Germany, 1936.1.1, vanilla plus the oracle mod) showed for "Infanterie-Division"
+  (9 infantry, engineer and artillery support): speed 4.0, HP 227.2, organisation 50.9, recovery rate 0.28, recon
+  0.0, suppression 13.5, weight 4.7, supply use 0.72, average reliability 88.6%, soft attack 70.0, hard attack 11.0,
+  air attack 0.0, defense 227.7, breakthrough 36.5, armor 0.0, piercing 4.4, initiative 0.00%, entrenchment 3.8,
+  width 18, manpower 9600, training time 120, equipment: artillery 12, infantry equipment 910, support equipment 30.
+- Oracle O3b: a new template of one infantry battalion and artillery support showed speed 4.0, HP 25.2,
+  organisation 30.0, recovery rate 0.20, suppression 1.5, weight 0.6, supply use 0.22, average reliability 85.0%,
+  soft attack 19.0, hard attack 2.0, defense 27.5, breakthrough 8.0, armor 0.0, piercing 4.7, entrenchment 0.0,
+  width 2, manpower 1300, training time 120, equipment: artillery 12, infantry equipment 100.
 - Ours: `sim::division`. A battalion takes each needed equipment type's stats once (not times the amount), sums
-  them over the types and applies `1 + modifier`; the division sums attacks, defense, breakthrough, HP, width,
-  manpower, suppression, recon, entrenchment, initiative, weight and supply use; organisation is averaged over line
-  battalions **and** support companies; speed is the slowest battalion, skipping `affects_speed = no`.
-- **Guesses:** that support companies count in the organisation average; that with several equipment types the
+  them over the types and applies `1 + modifier`; `battalion_mult` with `add = yes` adds its value to every
+  battalion of the category (engineer: 2 + 9 × 0.2 = 3.8 entrenchment, O3); the division sums attacks, defense,
+  breakthrough, HP, width, manpower, suppression, recon, entrenchment, initiative, weight and supply use;
+  organisation is averaged over line battalions **and** support companies (O3: 50.9, O3b: 30.0; line only would be
+  60); armor and piercing use the average over all battalions and companies (O3b: 0.4 × 5 + 0.6 × 4.5 = 4.7, line
+  only would be 4.4); speed is the slowest battalion, skipping `affects_speed = no`. Every value we compute matches
+  O3 and O3b.
+- **Display:** the designer truncates to the decimals it shows: piercing 0.4 × 5 + 0.6 × 45/11 = 4.4545 is shown as
+  4.4 (O3), and O3b rules out the other explanation (a line-only average). Inferred from one value.
+- **Guesses:** `battalion_mult` without `add = yes` multiplies by `1 + N`; that with several equipment types the
   slowest sets the speed and the hardest sets the hardness; that the equipment amount does not scale stats.
-  **Not applied yet:** technology, doctrine and country modifiers (M5), `battalion_mult`, `regimental_support`,
-  reliability, experience.
-- Result on Germany's 1936 "Infanterie-Division" with `infantry_equipment_1`, `support_equipment_1`,
-  `artillery_equipment_1` and no technology modifiers: soft attack 70, hard 11, defense 227.7, breakthrough 36.5,
-  piercing 4.45454, HP 227.2, organisation 50.90909, width 18, manpower 9600. To compare with the designer (O3).
-- Test: `crates/sim/tests/division.rs`
+  O3 does not tell whether Germany's 1936 technologies change these numbers (none of the values differ from the
+  no-technology computation). **Not computed yet:** technology, doctrine and country modifiers (M5),
+  `regimental_support`, reliability, recovery rate, training time, equipment totals, experience.
+- Test: `crates/sim/tests/division.rs` (asserts the O3 and O3b values with the designer's truncation)
 
 ### Land combat resolution
 - Status: wiki-only; plan and the full list of hypotheses in `docs/M4_LAND_COMBAT.md`
@@ -561,6 +576,14 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   `BASE_CHANCE_TO_AVOID_HIT = 90`, `CHANCE_TO_AVOID_HIT_AT_NO_DEF = 60`, `LAND_COMBAT_ORG_DICE_SIZE = 4`,
   `LAND_COMBAT_ORG_DAMAGE_MODIFIER = 0.053`, `COMBAT_MINIMUM_TIME = 4`).
 - Oracle instrument: console command `combat_analyzer <TAG1> <TAG2> <OOB1> <OOB2> [runs] [days]`
-  (`documentation/console_commands_documentation.md`), which runs a battle repeatedly and prints averages; not marked
-  as unavailable in release builds. Untested so far (scenario O2).
+  (`documentation/console_commands_documentation.md`). Observed (O2, 2026-11-22):
+  - it runs in the release build and declares war TAG1 → TAG2 itself (`game.log`: GER on FRA, Belgium and the
+    Belgian Congo);
+  - the console prints the reply **above** the echoed command;
+  - the reply format is `<TAG1> Wins: N, <TAG2> Wins: N` / `<TAG> took N org damage, N manpower losses, N equipment
+    lost` for each side / `Days: N Hours: N`, sides in the order of the arguments;
+  - it refused, with "Failed to start combat, are the oob units not next to eachother?", both OOBs in one province
+    (12, Soviet) and the OOBs in two neighbouring plains provinces of a neutral country (10979 and 12915, Australia),
+    with weather disabled (`disable_weather`). **Guess:** each side must stand in territory it may fight in; the
+    OOBs now stand on the ENG–FRA border (1891 Sokoto and 2056 Niamey), third attempt pending.
 - Ours: nothing yet.

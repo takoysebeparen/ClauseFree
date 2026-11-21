@@ -1,7 +1,7 @@
 //! Division statistics from real game data (needs `HOI4_DIR`, skipped otherwise).
 //!
-//! The expected numbers are computed by hand from the files with the rules of `sim::division` (wiki-only); they show
-//! the code does what we intend, not that the original agrees. Oracle scenario O3 checks the latter.
+//! The six-infantry template is checked against numbers computed by hand from the files (our intent). Germany's
+//! infantry template is checked against what the original's division designer showed (oracle scenario O3).
 
 use std::path::Path;
 
@@ -32,7 +32,7 @@ fn division_stats_from_game_data() {
         ("artillery_equipment", "artillery_equipment_1"),
     ]);
 
-    // The template of oracle scenario O2 (oracle/mods/clausefree_oracle/history/units/CF_ORACLE_INF6.txt).
+    // The template of oracle scenario O2 (oracle/mods/clausefree_oracle/history/units/CF_ORACLE_INF6_A.txt).
     let inf6 = DivisionTemplateDef { regiments: slots(&["infantry"; 6]), ..Default::default() };
     let s = division(&db.units, &db.equipment, &db.defines, &inf6, &equipment).unwrap_or_else(|e| panic!("{e}"));
     // infantry_equipment_1: soft 6, hard 1, defense 22, breakthrough 3, ap 4, speed 4 (archetype);
@@ -50,8 +50,9 @@ fn division_stats_from_game_data() {
     assert_eq!(s.combat_width, fixed("12"));
     assert_eq!(s.manpower, fixed("6000"));
 
-    // Germany's 1936 infantry template (history/units/GER_1936.txt): 9 infantry, engineer and artillery support.
-    // Printed for comparison with the game's division designer (oracle scenario O3).
+    // Germany's 1936 infantry template (history/units/GER_1936.txt): 9 infantry, engineer and artillery support,
+    // compared with the game's division designer (oracle scenario O3, 2026-11-22, revision 8873ec77, game start).
+    // The designer shows one decimal.
     let ger = db
         .oobs
         .get("GER_1936")
@@ -82,9 +83,55 @@ fn division_stats_from_game_data() {
         s.weight,
         s.supply_consumption
     );
-    // Support companies add no width and do not slow the division.
-    assert_eq!(s.combat_width, fixed("18"));
     assert_eq!(s.battalions.len(), 11);
+    // The designer truncates to the decimals it shows (O3: piercing 4.4545... is shown as 4.4).
+    let shown = |v: Fixed, game: &str| {
+        let decimals = game.split_once('.').map_or(0, |(_, d)| d.len());
+        let step = fixed(&format!("0.{}1", "0".repeat(decimals.saturating_sub(1))));
+        let step = if decimals == 0 { Fixed::ONE } else { step };
+        assert!(v >= fixed(game) && v < fixed(game) + step, "{v} is not shown as {game}");
+    };
+    shown(s.speed.unwrap_or(Fixed::ZERO), "4.0");
+    shown(s.hp, "227.2");
+    shown(s.organisation, "50.9");
+    shown(s.recon, "0.0");
+    shown(s.suppression, "13.5");
+    shown(s.weight, "4.7");
+    shown(s.supply_consumption, "0.72");
+    shown(s.soft_attack, "70.0");
+    shown(s.hard_attack, "11.0");
+    shown(s.air_attack, "0.0");
+    shown(s.defense, "227.7");
+    shown(s.breakthrough, "36.5");
+    shown(s.armor, "0.0");
+    shown(s.initiative, "0");
+    // Engineer `battalion_mult`: 2 + 9 infantry × 0.2.
+    shown(s.entrenchment, "3.8");
+    shown(s.combat_width, "18");
+    shown(s.manpower, "9600");
+    // 0.4 × 5 + 0.6 × 45 / 11 = 4.4545..., shown as 4.4.
+    shown(s.piercing, "4.4");
+
+    // Oracle scenario O3b: one infantry battalion and artillery support (Germany, 1936.1.1). Piercing 4.7 shows the
+    // average includes support companies (line battalions only would give 4.4).
+    let one =
+        DivisionTemplateDef { regiments: slots(&["infantry"]), support: slots(&["artillery"]), ..Default::default() };
+    let s = division(&db.units, &db.equipment, &db.defines, &one, &equipment).unwrap_or_else(|e| panic!("{e}"));
+    shown(s.speed.unwrap_or(Fixed::ZERO), "4.0");
+    shown(s.hp, "25.2");
+    shown(s.organisation, "30.0");
+    shown(s.suppression, "1.5");
+    shown(s.weight, "0.6");
+    shown(s.supply_consumption, "0.22");
+    shown(s.soft_attack, "19.0");
+    shown(s.hard_attack, "2.0");
+    shown(s.defense, "27.5");
+    shown(s.breakthrough, "8.0");
+    shown(s.armor, "0.0");
+    shown(s.piercing, "4.7");
+    shown(s.entrenchment, "0.0");
+    shown(s.combat_width, "2");
+    shown(s.manpower, "1300");
 
     // Missing equipment is an error, not a panic.
     let none = EquipmentChoice::new();
