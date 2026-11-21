@@ -3,9 +3,13 @@
 //! The simulation advances in whole hours. A [`GameTime`] is the number of hours since `0.1.1` hour 0, so time is a
 //! single integer that orders, subtracts and hashes trivially; dates are only a view of it.
 //!
-//! **Calendar (guess, see `docs/CANON.md`, "Calendar"):** every year has 365 days and February always has 28. This is
-//! a community claim about all Clausewitz games, not yet measured in HOI4 itself. No date in the base game's data uses
-//! 29 February, which is consistent with it but does not prove it.
+//! **Calendar (verified, see `docs/CANON.md`, "Calendar"):** every year has 365 days and February always has 28; the
+//! original shows no 29 February in 1936.
+//!
+//! **Hours (display verified, see `docs/CANON.md`, "Calendar"):** the original shows the hours of a day as `1:00` ..
+//! `24:00`, and after `24:00` comes `1:00` of the next day. Internally a time counts whole hours from a midnight, and
+//! the midnight that ends day `D` is shown as `D` hour 24 ([`GameTime::to_date`]). A date written with hour 0 (or
+//! with no hour, as most history entries are) is read as that same midnight: `D.0` equals `(D-1).24`.
 
 use std::fmt;
 
@@ -32,7 +36,7 @@ pub enum TimeError {
     Month(Date),
     /// The day does not exist in that month (for example 29 February, or 31 April).
     Day(Date),
-    /// The hour is not 0..=23.
+    /// The hour is not 0..=24.
     Hour(Date),
 }
 
@@ -66,7 +70,7 @@ impl GameTime {
         if date.day == 0 || date.day > days_in_month(date.month) {
             return Err(TimeError::Day(date));
         }
-        if i64::from(date.hour) >= HOURS_PER_DAY {
+        if i64::from(date.hour) > HOURS_PER_DAY {
             return Err(TimeError::Hour(date));
         }
         let days_before_month: i64 = MONTH_DAYS[..usize::from(date.month - 1)].iter().map(|d| i64::from(*d)).sum();
@@ -75,8 +79,20 @@ impl GameTime {
         Ok(GameTime(days * HOURS_PER_DAY + i64::from(date.hour)))
     }
 
-    /// The calendar date of this hour. Years outside the `i32` range saturate.
+    /// The calendar date of this hour as the original shows it: hours run 1..=24, and a midnight is hour 24 of the day
+    /// it ends. Years outside the `i32` range saturate.
     pub fn to_date(self) -> Date {
+        if self.0.rem_euclid(HOURS_PER_DAY) == 0 {
+            let mut d = GameTime(self.0.saturating_sub(1)).midnight_based_date();
+            d.hour = 24;
+            d
+        } else {
+            self.midnight_based_date()
+        }
+    }
+
+    /// The date counted from the midnight that starts the day, with hours 0..=23 (hour 0 is that midnight).
+    fn midnight_based_date(self) -> Date {
         let hour = self.0.rem_euclid(HOURS_PER_DAY);
         let days = self.0.div_euclid(HOURS_PER_DAY);
         let year = days.div_euclid(DAYS_PER_YEAR);
@@ -98,9 +114,13 @@ impl GameTime {
         }
     }
 
-    /// Hour of the day, 0..=23.
+    /// Hour of the day as the original shows it, 1..=24 (24 is midnight).
     pub fn hour(self) -> u8 {
-        self.0.rem_euclid(HOURS_PER_DAY) as u8
+        match self.0.rem_euclid(HOURS_PER_DAY) {
+            0 => 24,
+            // Bounded by HOURS_PER_DAY, so the cast cannot truncate.
+            h => h as u8,
+        }
     }
 
     /// The time `hours` later (saturating at the ends of the range).
@@ -110,7 +130,7 @@ impl GameTime {
 
     /// Which periodic pulses start at this hour.
     pub fn pulses(self) -> Pulses {
-        let date = self.to_date();
+        let date = self.midnight_based_date();
         let day = date.hour == 0;
         let month = day && date.day == 1;
         let year = month && date.month == 1;
@@ -128,8 +148,9 @@ impl fmt::Display for GameTime {
 
 /// The periodic pulses that fire at one hour, in addition to the hourly one.
 ///
-/// **Guess (see `docs/CANON.md`, "Clock pulses"):** a day starts at hour 0 and a month at hour 0 of its first day.
-/// When the original runs its daily and monthly work is not yet measured.
+/// **Guess (see `docs/CANON.md`, "Clock pulses"):** the daily pulse runs at each midnight (shown as `24:00`), the
+/// monthly one at the midnight before the 1st of a month, the yearly one at the midnight before 1 January. When the
+/// original runs its daily and monthly work is not yet measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pulses {
     pub day: bool,
@@ -161,9 +182,21 @@ mod tests {
 
     #[test]
     fn month_and_year_boundaries() {
-        assert_eq!(time(1936, 2, 28, 23).plus_hours(1).to_date(), date(1936, 3, 1, 0));
-        assert_eq!(time(1936, 12, 31, 23).plus_hours(1).to_date(), date(1937, 1, 1, 0));
-        assert_eq!(time(1936, 4, 30, 23).plus_hours(1).to_date(), date(1936, 5, 1, 0));
+        assert_eq!(time(1936, 2, 28, 24).plus_hours(1).to_date(), date(1936, 3, 1, 1));
+        assert_eq!(time(1936, 12, 31, 24).plus_hours(1).to_date(), date(1937, 1, 1, 1));
+        assert_eq!(time(1936, 4, 30, 23).plus_hours(1).to_date(), date(1936, 4, 30, 24));
+    }
+
+    #[test]
+    fn midnight_is_shown_as_hour_24_of_the_day_it_ends() {
+        // Observed in the original: after 24:00 comes 1:00 of the next day.
+        let midnight = time(1936, 1, 1, 24);
+        assert_eq!(midnight, time(1936, 1, 2, 0));
+        assert_eq!(midnight.to_date(), date(1936, 1, 1, 24));
+        assert_eq!(midnight.hour(), 24);
+        assert_eq!(midnight.plus_hours(1).to_date(), date(1936, 1, 2, 1));
+        assert_eq!(midnight.plus_hours(1).hour(), 1);
+        assert_eq!(time(1936, 1, 1, 23).plus_hours(1), midnight);
     }
 
     #[test]
@@ -172,6 +205,7 @@ mod tests {
         assert_eq!(t.0, -1);
         assert_eq!(t.to_date(), date(-1, 12, 31, 23));
         assert_eq!(t.plus_hours(1), GameTime(0));
+        assert_eq!(GameTime(0).to_date(), date(-1, 12, 31, 24));
     }
 
     #[test]
@@ -180,7 +214,7 @@ mod tests {
         assert!(matches!(GameTime::from_date(date(1936, 4, 31, 0)), Err(TimeError::Day(_))));
         assert!(matches!(GameTime::from_date(date(1936, 1, 0, 0)), Err(TimeError::Day(_))));
         assert!(matches!(GameTime::from_date(date(1936, 13, 1, 0)), Err(TimeError::Month(_))));
-        assert!(matches!(GameTime::from_date(date(1936, 1, 1, 24)), Err(TimeError::Hour(_))));
+        assert!(matches!(GameTime::from_date(date(1936, 1, 1, 25)), Err(TimeError::Hour(_))));
     }
 
     #[test]
@@ -194,5 +228,6 @@ mod tests {
     #[test]
     fn display() {
         assert_eq!(time(1936, 1, 1, 12).to_string(), "1936.1.1.12");
+        assert_eq!(time(1936, 1, 2, 0).to_string(), "1936.1.1.24");
     }
 }

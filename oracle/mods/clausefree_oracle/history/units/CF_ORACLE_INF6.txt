@@ -1,0 +1,27 @@
+# ClauseFree oracle scenario O2: one division of six infantry battalions, no support companies.
+# Used by both sides of `combat_analyzer` so that the two sides differ only by country (technology, spirits).
+# The location is a plains province (map/definition.csv: 12;...;land;false;plains); whether combat_analyzer uses it is
+# one of the things the scenario measures.
+
+division_template = {
+	name = "CF Oracle INF6"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+		infantry = { x = 0 y = 2 }
+		infantry = { x = 1 y = 0 }
+		infantry = { x = 1 y = 1 }
+		infantry = { x = 1 y = 2 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF Oracle INF6 1"
+		location = 12
+		division_template = "CF Oracle INF6"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+}

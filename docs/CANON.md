@@ -490,24 +490,27 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Test: `crates/data/tests/loaders.rs` (`localisation_lines_and_precedence`)
 
 ### Calendar
-- Status: wiki-only (community claim, not measured in HOI4)
-- Source: the author of the pdx.tools Clausewitz parser writes that Clausewitz dates do not incorporate leap years
-  (https://pdx.tools/blog/a-tour-of-pds-clausewitz-syntax/); a Paradox forum thread says the same for the engine's
-  date system in general (https://forum.paradoxplaza.com/forum/threads/while-everyone-is-debating-about-wars-i-have-a-more-important-question-is-february-29-a-thing-in-vic3.1497656/).
-  Consistent with the data: no file of the base game uses a 29 February date. Dates carry an hour
-  (`START_DATE = "1936.1.1.12"`); history files also use hour `1` (`1936.11.9.1`).
-- Ours: `sim::time::GameTime` counts hours since `0.1.1.0`; every year has 365 days, February 28; hours are 0..=23.
-  29 February and hour 24 are rejected as invalid dates. **To measure (oracle):** run 1936 past February in the
-  original and see whether 29.2.1936 is shown; whether the original counts hours 0..23 or 1..24.
-- Test: `crates/sim/src/time.rs`
+- Status: verified (oracle observation by the maintainer, game 1.20.0.0, revision `8873ec77`)
+- Source: observed in the running original: 1936 has no 29 February (28 February is followed by 1 March), and the
+  clock shows midnight as `24:00`, followed by `1:00` of the next day (there is no `0:00`). Earlier hypotheses
+  agreed: the pdx.tools parser author (https://pdx.tools/blog/a-tour-of-pds-clausewitz-syntax/) and a Paradox forum
+  thread say Clausewitz dates have no leap years; no file of the base game uses 29 February; history files use hours
+  `1` and `12` (`1936.11.9.1`, `START_DATE = "1936.1.1.12"`), never `0` or `24`.
+- Ours: `sim::time::GameTime` counts hours from a midnight; every year has 365 days, February 28. Dates are shown
+  with hours 1..=24, and the midnight that ends day `D` is `D` hour 24 (`to_date`, `Display`). Reading a date, hour 24
+  and hour 0 are both accepted and mean that same midnight (`D.0` = `(D-1).24`); most history dates carry no hour,
+  i.e. hour 0. 29 February and hours above 24 are rejected as invalid dates.
+- **Guess:** that a date written with hour 0 or without an hour means the midnight *before* that day (and not, for
+  example, hour 1 of it). For history this only matters for entries dated on the start day itself.
+- Test: `crates/sim/src/time.rs` (`midnight_is_shown_as_hour_24_of_the_day_it_ends`, `invalid_dates_are_rejected`)
 
 ### Clock pulses
 - Status: guess
 - Source: none yet for timing. `common/on_actions/_documentation.md` lists `on_daily`, `on_weekly`, `on_monthly` (and
   `_TAG` variants), so the original has these pulses; when they run relative to the hour, and from which day weeks
   are counted, is not documented and unmeasured.
-- Ours: each hour, commands due at that hour execute first, then hourly systems, then daily (at hour 0), monthly
-  (hour 0 of day 1) and yearly (hour 0 of 1 January) systems. No weekly pulse yet: it is added with the script layer
+- Ours: each hour, commands due at that hour execute first, then hourly systems, then daily (at each midnight, shown
+  as `24:00`), monthly (the midnight before the 1st) and yearly (the midnight before 1 January) systems. No weekly pulse yet: it is added with the script layer
   (M5), after measuring which day of the week `on_weekly` fires on. A game starting at 12:00 therefore has its first daily pulse 12 hours in.
 - Test: `crates/sim/src/time.rs` (`pulses`)
 
@@ -529,3 +532,35 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   meant to be statistically like the original, never draw-for-draw identical.
 - Test: `crates/sim/src/rng.rs`, `crates/sim/src/hash.rs`, golden hashes in `crates/sim/tests/determinism.rs`; CI
   (`.github/workflows/ci.yml`) reproduces them on Linux, Windows and macOS (ARM), first on commit `42359e1`.
+
+### Division statistics
+- Status: wiki-only (rules), numbers from the files; oracle scenario O3 (`oracle/README.md`) is to confirm them
+- Source: community wiki, "Division" (https://hoi4.paradoxwikis.com/Division, read 2026-11-21): organisation is the
+  average of the battalions; armor and piercing are 40% of the highest battalion plus 60% of the average of all
+  battalions and companies; hardness is the average of the line battalions. `NDefines.NMilitary.ARMOR_VS_AVERAGE =
+  0.4` ("how to weight in highest armor & pen vs the division average") gives the 40%. Sub-unit values written with
+  the same key as an equipment stat are factors on the equipment (see "Sub-unit stats are modifiers on top of
+  equipment").
+- Ours: `sim::division`. A battalion takes each needed equipment type's stats once (not times the amount), sums
+  them over the types and applies `1 + modifier`; the division sums attacks, defense, breakthrough, HP, width,
+  manpower, suppression, recon, entrenchment, initiative, weight and supply use; organisation is averaged over line
+  battalions **and** support companies; speed is the slowest battalion, skipping `affects_speed = no`.
+- **Guesses:** that support companies count in the organisation average; that with several equipment types the
+  slowest sets the speed and the hardest sets the hardness; that the equipment amount does not scale stats.
+  **Not applied yet:** technology, doctrine and country modifiers (M5), `battalion_mult`, `regimental_support`,
+  reliability, experience.
+- Result on Germany's 1936 "Infanterie-Division" with `infantry_equipment_1`, `support_equipment_1`,
+  `artillery_equipment_1` and no technology modifiers: soft attack 70, hard 11, defense 227.7, breakthrough 36.5,
+  piercing 4.45454, HP 227.2, organisation 50.90909, width 18, manpower 9600. To compare with the designer (O3).
+- Test: `crates/sim/tests/division.rs`
+
+### Land combat resolution
+- Status: wiki-only; plan and the full list of hypotheses in `docs/M4_LAND_COMBAT.md`
+- Source: community wiki, "Land battle" (https://hoi4.paradoxwikis.com/Land_battle, page tagged 1.15, read
+  2026-11-21). Every define it quotes exists in revision `8873ec77` with the quoted value (for example
+  `BASE_CHANCE_TO_AVOID_HIT = 90`, `CHANCE_TO_AVOID_HIT_AT_NO_DEF = 60`, `LAND_COMBAT_ORG_DICE_SIZE = 4`,
+  `LAND_COMBAT_ORG_DAMAGE_MODIFIER = 0.053`, `COMBAT_MINIMUM_TIME = 4`).
+- Oracle instrument: console command `combat_analyzer <TAG1> <TAG2> <OOB1> <OOB2> [runs] [days]`
+  (`documentation/console_commands_documentation.md`), which runs a battle repeatedly and prints averages; not marked
+  as unavailable in release builds. Untested so far (scenario O2).
+- Ours: nothing yet.

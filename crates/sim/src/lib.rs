@@ -23,6 +23,7 @@
 //! ```
 
 pub mod command;
+pub mod division;
 pub mod hash;
 pub mod parallel;
 pub mod rng;
