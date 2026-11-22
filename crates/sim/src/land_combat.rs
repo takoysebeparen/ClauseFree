@@ -1,0 +1,360 @@
+//! One division attacking one division in one province, resolved hour by hour (milestone M4, step 3).
+//!
+//! The rules are **wiki-only** (community wiki, "Land battle", read 2026-11-21 and 2026-11-22; see `docs/CANON.md`,
+//! "Land combat resolution"); every number comes from `common/defines` (`NDefines.NMilitary`). Each hour, each side:
+//!
+//! - fires `random_round(attack / 10)` attacks, where attack = soft × (1 − target hardness) + hard × target hardness,
+//!   scaled by its own strength in steps of 10% (90–99% strength fires 90%), and by the night penalty at night;
+//! - the target has `random_round(value / 10)` defenses: defense for the defender, breakthrough for the attacker;
+//! - each attack uses up one defense if any is left; it hits with chance `1 − BASE_CHANCE_TO_AVOID_HIT / 100` while
+//!   the target had a defense left, `1 − CHANCE_TO_AVOID_HIT_AT_NO_DEF / 100` otherwise;
+//! - a hit does `1dSTR_DICE × STR_DAMAGE_MODIFIER × EQUIPMENT_COMBAT_LOSS_FACTOR` strength (the last factor from
+//!   oracle O2d) and `1dORG_DICE × ORG_DAMAGE_MODIFIER` organisation
+//!   damage, times the piercing factor (`PIERCING_THRESHOLDS`, `PIERCING_THRESHOLD_DAMAGE_VALUES`).
+//!
+//! `random_round(x)` is `⌊x⌋ + 1` with probability `x − ⌊x⌋` (wiki). What the wiki does not give, and what this
+//! module therefore takes as explicit [`Guesses`]: which hours are night, when a side stops fighting, and that both
+//! sides fire at the same time (damage applied after both have fired).
+//!
+//! Not modelled yet: terrain, rivers, forts, entrenchment, tactics and phases, several divisions, width, reserves,
+//! experience, leaders, planning, supply, air, combat width penalties.
+
+use std::fmt;
+
+use common::Fixed;
+use data::defines::Defines;
+
+use crate::division::DivisionStats;
+use crate::rng::Rng;
+
+const SECTION: &str = "NDefines.NMilitary";
+
+/// Combat constants read from the defines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CombatRules {
+    pub str_dice: u32,
+    pub org_dice: u32,
+    /// Dice used when the shooter's armor is above the target's piercing (`LAND_COMBAT_*_ARMOR_ON_SOFT_DICE_SIZE`).
+    pub str_armor_dice: u32,
+    pub org_armor_dice: u32,
+    pub str_damage: Fixed,
+    pub org_damage: Fixed,
+    /// Share of the strength damage a division actually loses (`EQUIPMENT_COMBAT_LOSS_FACTOR`). Oracle O2d: the
+    /// original's losses are 0.70 of `1d2 × 0.06` per hit, and a one-battalion attacker reported 741 of its 1000
+    /// manpower lost, more than 0.70 × 1000, so the factor is on the strength lost, not only on the report. That this
+    /// define is the cause is a guess (its value and its comment fit).
+    pub strength_loss: Fixed,
+    /// Hit chance while the target has defenses left (`1 − BASE_CHANCE_TO_AVOID_HIT / 100`).
+    pub hit_with_defense: Fixed,
+    /// Hit chance once the target has none (`1 − CHANCE_TO_AVOID_HIT_AT_NO_DEF / 100`).
+    pub hit_without_defense: Fixed,
+    /// (`piercing / armor` at least, damage factor), in file order.
+    pub piercing: Vec<(Fixed, Fixed)>,
+    /// `BASE_NIGHT_ATTACK_PENALTY` (−0.5 means half the attacks at night).
+    pub night_penalty: Fixed,
+    /// `COMBAT_MINIMUM_TIME` in hours.
+    pub minimum_hours: u32,
+}
+
+/// What the rules need but no source gives yet. Each field is a guess recorded in `docs/CANON.md`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guesses {
+    /// `night[h - 1]` tells whether hour `h` (1..=24, as the game shows it) is night.
+    pub night: [bool; 24],
+    /// The hour of the day of the battle's first hour (1..=24).
+    pub first_hour: u32,
+    /// A side stops fighting when its organisation is at or below this value (or its strength is zero).
+    pub stop_at_org: Fixed,
+}
+
+impl Default for Guesses {
+    /// Night from 19:00 to 6:00 (12 of 24 hours), the battle starting at 13:00, a side stopping at zero organisation.
+    fn default() -> Guesses {
+        let mut night = [false; 24];
+        for (i, n) in night.iter_mut().enumerate() {
+            let hour = i + 1;
+            *n = hour >= 19 || hour <= 6;
+        }
+        Guesses { night, first_hour: 13, stop_at_org: Fixed::ZERO }
+    }
+}
+
+impl Guesses {
+    /// The same guesses without night (for measuring how much night matters).
+    pub fn without_night(mut self) -> Guesses {
+        self.night = [false; 24];
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CombatError {
+    /// A define the rules need is missing or has the wrong type.
+    MissingDefine(String),
+    /// `PIERCING_THRESHOLDS` and `PIERCING_THRESHOLD_DAMAGE_VALUES` differ in length or are empty.
+    BadPiercingTable,
+}
+
+impl fmt::Display for CombatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CombatError::MissingDefine(d) => write!(f, "missing or malformed define `{d}`"),
+            CombatError::BadPiercingTable => write!(f, "piercing thresholds and damage values do not match"),
+        }
+    }
+}
+
+impl std::error::Error for CombatError {}
+
+impl CombatRules {
+    pub fn from_defines(defines: &Defines) -> Result<CombatRules, CombatError> {
+        let number = |key: &str| {
+            let path = format!("{SECTION}.{key}");
+            defines.number(&path).ok_or(CombatError::MissingDefine(path))
+        };
+        let dice = |key: &str| -> Result<u32, CombatError> {
+            let value = number(key)?;
+            u32::try_from(value.trunc())
+                .ok()
+                .filter(|d| *d > 0)
+                .ok_or_else(|| CombatError::MissingDefine(format!("{SECTION}.{key}")))
+        };
+        let list = |key: &str| -> Result<Vec<Fixed>, CombatError> {
+            let path = format!("{SECTION}.{key}");
+            let table =
+                defines.get(&path).and_then(|v| v.as_table()).ok_or(CombatError::MissingDefine(path.clone()))?;
+            table.list.iter().map(|v| v.as_number().ok_or(CombatError::MissingDefine(path.clone()))).collect()
+        };
+        let hundred = Fixed::from_int(100);
+        let chance = |key: &str| -> Result<Fixed, CombatError> {
+            let avoid = number(key)?;
+            Ok(Fixed::ONE - avoid.checked_div(hundred).unwrap_or(Fixed::ZERO))
+        };
+        let thresholds = list("PIERCING_THRESHOLDS")?;
+        let values = list("PIERCING_THRESHOLD_DAMAGE_VALUES")?;
+        if thresholds.is_empty() || thresholds.len() != values.len() {
+            return Err(CombatError::BadPiercingTable);
+        }
+        let minimum = number("COMBAT_MINIMUM_TIME")?;
+        Ok(CombatRules {
+            str_dice: dice("LAND_COMBAT_STR_DICE_SIZE")?,
+            org_dice: dice("LAND_COMBAT_ORG_DICE_SIZE")?,
+            str_armor_dice: dice("LAND_COMBAT_STR_ARMOR_ON_SOFT_DICE_SIZE")?,
+            org_armor_dice: dice("LAND_COMBAT_ORG_ARMOR_ON_SOFT_DICE_SIZE")?,
+            str_damage: number("LAND_COMBAT_STR_DAMAGE_MODIFIER")?,
+            org_damage: number("LAND_COMBAT_ORG_DAMAGE_MODIFIER")?,
+            strength_loss: number("EQUIPMENT_COMBAT_LOSS_FACTOR")?,
+            hit_with_defense: chance("BASE_CHANCE_TO_AVOID_HIT")?,
+            hit_without_defense: chance("CHANCE_TO_AVOID_HIT_AT_NO_DEF")?,
+            piercing: thresholds.into_iter().zip(values).collect(),
+            night_penalty: number("BASE_NIGHT_ATTACK_PENALTY")?,
+            minimum_hours: u32::try_from(minimum.trunc().max(0))
+                .map_err(|_| CombatError::MissingDefine(format!("{SECTION}.COMBAT_MINIMUM_TIME")))?,
+        })
+    }
+
+    /// Damage factor of `piercing` against `armor`: full damage against no armor, else the value of the first
+    /// threshold that `piercing / armor` reaches.
+    pub fn piercing_factor(&self, piercing: Fixed, armor: Fixed) -> Fixed {
+        if armor <= Fixed::ZERO {
+            return Fixed::ONE;
+        }
+        let ratio = piercing.checked_div(armor).unwrap_or(Fixed::ZERO);
+        self.piercing
+            .iter()
+            .find(|(threshold, _)| ratio >= *threshold)
+            .or(self.piercing.last())
+            .map_or(Fixed::ONE, |(_, value)| *value)
+    }
+}
+
+/// What one side lost in a battle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Losses {
+    pub organisation: Fixed,
+    /// Strength (HP) lost.
+    pub strength: Fixed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Winner {
+    Attacker,
+    Defender,
+    /// Neither side stopped within the hour limit.
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BattleResult {
+    pub hours: u32,
+    pub winner: Winner,
+    pub attacker: Losses,
+    pub defender: Losses,
+}
+
+/// A division's state during the battle.
+#[derive(Debug, Clone, Copy)]
+struct Side<'a> {
+    stats: &'a DivisionStats,
+    strength: Fixed,
+    organisation: Fixed,
+}
+
+impl Side<'_> {
+    /// Own strength as a share of the maximum, rounded down to tenths.
+    fn output_factor(&self) -> Fixed {
+        let ratio = self.strength.checked_div(self.stats.hp).unwrap_or(Fixed::ZERO);
+        let tenths = (ratio * Fixed::from_int(10)).trunc().clamp(0, 10);
+        Fixed::from_int(tenths).checked_div(Fixed::from_int(10)).unwrap_or(Fixed::ZERO)
+    }
+
+    fn stopped(&self, guesses: &Guesses) -> bool {
+        self.organisation <= guesses.stop_at_org || self.strength <= Fixed::ZERO
+    }
+}
+
+/// `⌊x⌋`, plus one with probability `x − ⌊x⌋`. Negative `x` gives 0.
+pub fn random_round(x: Fixed, rng: &mut Rng) -> u32 {
+    if x <= Fixed::ZERO {
+        return 0;
+    }
+    let whole = x.trunc();
+    let extra = u32::from(rng.chance(x - Fixed::from_int(whole)));
+    u32::try_from(whole).unwrap_or(u32::MAX).saturating_add(extra)
+}
+
+/// Damage one side deals to the other in one hour: (organisation, strength).
+fn fire(
+    shooter: &Side,
+    target: &Side,
+    target_defense: Fixed,
+    night: bool,
+    rules: &CombatRules,
+    rng: &mut Rng,
+) -> (Fixed, Fixed) {
+    let s = shooter.stats;
+    let t = target.stats;
+    let ten = Fixed::from_int(10);
+    let mut attack = s.soft_attack * (Fixed::ONE - t.hardness) + s.hard_attack * t.hardness;
+    attack = attack * shooter.output_factor();
+    if night {
+        attack = attack * (Fixed::ONE + rules.night_penalty);
+    }
+    let attacks = random_round(attack.checked_div(ten).unwrap_or(Fixed::ZERO), rng);
+    let mut defenses = random_round(target_defense.checked_div(ten).unwrap_or(Fixed::ZERO), rng);
+
+    // Guess: the shooter's armor above the target's piercing replaces the dice (the defines call them "extra").
+    let armored = s.armor > t.piercing;
+    let (str_dice, org_dice) =
+        if armored { (rules.str_armor_dice, rules.org_armor_dice) } else { (rules.str_dice, rules.org_dice) };
+    let factor = rules.piercing_factor(s.piercing, t.armor);
+
+    let mut org = Fixed::ZERO;
+    let mut strength = Fixed::ZERO;
+    for _ in 0..attacks {
+        let chance = if defenses > 0 {
+            defenses -= 1;
+            rules.hit_with_defense
+        } else {
+            rules.hit_without_defense
+        };
+        if rng.chance(chance) {
+            let str_roll = Fixed::from_int(i64::from(rng.below(str_dice)) + 1);
+            let org_roll = Fixed::from_int(i64::from(rng.below(org_dice)) + 1);
+            strength += str_roll * rules.str_damage * rules.strength_loss * factor;
+            org += org_roll * rules.org_damage * factor;
+        }
+    }
+    (org, strength)
+}
+
+/// Fights `attacker` against `defender`, both starting at full strength and organisation, for at most `max_hours`.
+pub fn battle(
+    attacker: &DivisionStats,
+    defender: &DivisionStats,
+    rules: &CombatRules,
+    guesses: &Guesses,
+    max_hours: u32,
+    rng: &mut Rng,
+) -> BattleResult {
+    let mut a = Side { stats: attacker, strength: attacker.hp, organisation: attacker.organisation };
+    let mut d = Side { stats: defender, strength: defender.hp, organisation: defender.organisation };
+    let mut hours = 0;
+    let mut winner = Winner::None;
+    while hours < max_hours {
+        let hour_of_day = (guesses.first_hour.saturating_sub(1) + hours) % 24;
+        let night = guesses.night.get(hour_of_day as usize).copied().unwrap_or(false);
+        hours += 1;
+
+        // Both sides fire on the state at the start of the hour; damage lands afterwards.
+        let (org_to_d, str_to_d) = fire(&a, &d, defender.defense, night, rules, rng);
+        let (org_to_a, str_to_a) = fire(&d, &a, attacker.breakthrough, night, rules, rng);
+        a.organisation = (a.organisation - org_to_a).max(Fixed::ZERO);
+        a.strength = (a.strength - str_to_a).max(Fixed::ZERO);
+        d.organisation = (d.organisation - org_to_d).max(Fixed::ZERO);
+        d.strength = (d.strength - str_to_d).max(Fixed::ZERO);
+
+        if hours < rules.minimum_hours {
+            continue;
+        }
+        // Guess: if both stop in the same hour, the attack fails.
+        if a.stopped(guesses) {
+            winner = Winner::Defender;
+            break;
+        }
+        if d.stopped(guesses) {
+            winner = Winner::Attacker;
+            break;
+        }
+    }
+    BattleResult {
+        hours,
+        winner,
+        attacker: Losses { organisation: attacker.organisation - a.organisation, strength: attacker.hp - a.strength },
+        defender: Losses { organisation: defender.organisation - d.organisation, strength: defender.hp - d.strength },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules() -> CombatRules {
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        CombatRules {
+            str_dice: 2,
+            org_dice: 4,
+            str_armor_dice: 2,
+            org_armor_dice: 6,
+            str_damage: f("0.06"),
+            org_damage: f("0.053"),
+            strength_loss: f("0.7"),
+            hit_with_defense: f("0.1"),
+            hit_without_defense: f("0.4"),
+            piercing: vec![(f("1"), f("1")), (f("0.75"), f("0.8")), (f("0.5"), f("0.65")), (f("0"), f("0.5"))],
+            night_penalty: f("-0.5"),
+            minimum_hours: 4,
+        }
+    }
+
+    #[test]
+    fn random_round_keeps_the_mean() {
+        let mut rng = Rng::new(1, 1);
+        assert_eq!(random_round(Fixed::from_int(3), &mut rng), 3);
+        assert_eq!(random_round(-Fixed::ONE, &mut rng), 0);
+        let x = Fixed::parse("2.25").unwrap_or(Fixed::ZERO);
+        let total: u32 = (0..10_000).map(|_| random_round(x, &mut rng)).sum();
+        assert!((22_000..23_000).contains(&total), "{total}");
+    }
+
+    #[test]
+    fn piercing_against_armor() {
+        let r = rules();
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        assert_eq!(r.piercing_factor(f("4"), Fixed::ZERO), Fixed::ONE);
+        assert_eq!(r.piercing_factor(f("10"), f("10")), Fixed::ONE);
+        assert_eq!(r.piercing_factor(f("8"), f("10")), f("0.8"));
+        assert_eq!(r.piercing_factor(f("6"), f("10")), f("0.65"));
+        assert_eq!(r.piercing_factor(f("1"), f("10")), f("0.5"));
+    }
+}

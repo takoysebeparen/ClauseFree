@@ -570,20 +570,150 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Test: `crates/sim/tests/division.rs` (asserts the O3 and O3b values with the designer's truncation)
 
 ### Land combat resolution
-- Status: wiki-only; plan and the full list of hypotheses in `docs/M4_LAND_COMBAT.md`
+- Status: wiki-only (rules); first oracle measurements recorded (O2); plan and the full list of hypotheses in
+  `docs/M4_LAND_COMBAT.md`
 - Source: community wiki, "Land battle" (https://hoi4.paradoxwikis.com/Land_battle, page tagged 1.15, read
   2026-11-21). Every define it quotes exists in revision `8873ec77` with the quoted value (for example
   `BASE_CHANCE_TO_AVOID_HIT = 90`, `CHANCE_TO_AVOID_HIT_AT_NO_DEF = 60`, `LAND_COMBAT_ORG_DICE_SIZE = 4`,
   `LAND_COMBAT_ORG_DAMAGE_MODIFIER = 0.053`, `COMBAT_MINIMUM_TIME = 4`).
 - Oracle instrument: console command `combat_analyzer <TAG1> <TAG2> <OOB1> <OOB2> [runs] [days]`
-  (`documentation/console_commands_documentation.md`). Observed (O2, 2026-11-22):
-  - it runs in the release build and declares war TAG1 → TAG2 itself (`game.log`: GER on FRA, Belgium and the
-    Belgian Congo);
-  - the console prints the reply **above** the echoed command;
-  - the reply format is `<TAG1> Wins: N, <TAG2> Wins: N` / `<TAG> took N org damage, N manpower losses, N equipment
-    lost` for each side / `Days: N Hours: N`, sides in the order of the arguments;
-  - it refused, with "Failed to start combat, are the oob units not next to eachother?", both OOBs in one province
-    (12, Soviet) and the OOBs in two neighbouring plains provinces of a neutral country (10979 and 12915, Australia),
-    with weather disabled (`disable_weather`). **Guess:** each side must stand in territory it may fight in; the
-    OOBs now stand on the ENG–FRA border (1891 Sokoto and 2056 Niamey), third attempt pending.
-- Ours: nothing yet.
+  (`documentation/console_commands_documentation.md`). Observed (O2, revision `8873ec77`, 2026-11-22):
+  - it runs in the release build and declares war TAG1 → TAG2 itself (`game.log`);
+  - the console prints each reply **above** the echoed command;
+  - the reply is `<TAG1> Wins: N, <TAG2> Wins: N` / `<TAG> took N org damage, N manpower losses, N equipment lost`
+    for each side / `Days: N Hours: N`, sides in the order of the arguments; the numbers are means over the runs;
+    only means are printed, no spread;
+  - it refuses, with "Failed to start combat, are the oob units not next to eachother?", OOBs in one province and
+    OOBs in two neighbouring provinces of a neutral country (Australia). It works with each OOB in its own
+    country's territory on their common border.
+- Oracle O2 (vanilla plus the oracle mod, 1936.1.1, `disable_weather`): one division of 6 infantry
+  (`CF_ORACLE_INF6_A`, province 1891 Sokoto, plains) against the same template (`CF_ORACLE_INF6_B`, province 2056
+  Niamey, plains), no river, no forts, both full strength, no experience:
+
+  | Command | Runs | Wins TAG1 / TAG2 | TAG1 org dmg | TAG1 manpower | TAG1 equipment | TAG2 org dmg | TAG2 manpower | TAG2 equipment | Duration |
+  |---|---|---|---|---|---|---|---|---|---|
+  | `ENG FRA A B` | 1 | 0 / 1 | 59.1268 | 1117 | 112 | 19.928 | 384 | 39 | 29 d 17 h |
+  | `ENG FRA A B 10` | 10 | 0 / 10 | 59.12706 | 1124 | 112.5 | 20.38804 | 383 | 38.3 | 26 d 21 h |
+  | `ENG FRA A B 100` | 100 | 0 / 100 | 59.09025 | 1120 | 112.04 | 20.72376 | 392 | 39.23 | 27 d 12 h |
+  | `FRA ENG B A 100` | 100 | 0 / 100 | 59.10573 | 1121 | 112.2 | 20.87492 | 394 | 39.4 | 27 d 5 h |
+
+  Read from it:
+  - **TAG1 attacks (with OOB1), TAG2 defends.** Swapping the countries gives the same numbers, so the TAG1 side is
+    the attacker, and ENG and FRA modifiers at game start make no visible difference here.
+  - **The defender wins every run** between equal infantry divisions on plains.
+  - **The attacker loses about 59.1 of its 60 organisation**: the battle ends when the attacker's organisation is
+    almost gone (exact threshold unknown).
+  - **A battle lasts about 27.5 days (≈ 660 hours)**; the defender loses about 20.7 organisation.
+  - **Equipment lost = manpower lost × 0.1** on both sides (112.04 / 1120, 39.23 / 392), the same ratio as the
+    template's 600 infantry equipment to 6000 manpower: losses are a share of the division, and no 0.7 factor
+    (`EQUIPMENT_COMBAT_LOSS_FACTOR`) shows in this number.
+- Oracle O2b (same setup, 2026-11-22): five batches of 100 runs and one of 1000.
+
+  | Batch | Attacker org | Attacker manpower | Attacker equipment | Defender org | Defender manpower | Defender equipment | Duration |
+  |---|---|---|---|---|---|---|---|
+  | 100 #1 | 59.1 | 1120 | 112 | 20.71163 | 396 | 39.64 | 27 d 14 h |
+  | 100 #2 | 59.09335 | 1121 | 112.16 | 20.80599 | 394 | 39.43 | 27 d 17 h |
+  | 100 #3 | 59.10819 | 1120 | 112.06 | 20.34214 | 390 | 39.05 | 27 d 14 h |
+  | 100 #4 | 59.09751 | 1118 | 111.9 | 20.63602 | 393 | 39.27 | 27 d 11 h |
+  | 100 #5 | 59.11203 | 1118 | 111.85 | 20.74186 | 395 | 39.56 | 27 d 14 h |
+  | 1000 | 59.09679 | 1123 | 112.369 | 20.78852 | 394 | 39.44 | 27 d 14 h |
+
+  The defender won every run. The spread of the five 100-run means, times √100, estimates the spread of one
+  battle: duration about 21 h, attacker organisation lost about 0.08, defender organisation lost about 1.8,
+  attacker manpower about 13, defender manpower about 23 (five batches only, so these are rough, ±35%). The
+  attacker's leftover organisation (60 − 59.10 = 0.90) barely varies between battles.
+- **Tolerance** (our choice): a result agrees when our 1000-run mean is within 3 combined standard errors of the
+  original's 1000-run mean, the original's standard error taken from the O2b spread (duration: 3 × √(0.67² + ours²)
+  hours, about ±4 h).
+- Ours: `sim::land_combat::battle`, one division against one, hourly, with the wiki rules above and the defines of
+  `NDefines.NMilitary` (`CombatRules::from_defines`): attacks `random_round((soft × (1 − hardness) + hard ×
+  hardness) × output / 10)`, where output is own strength rounded down to tenths; defenses `random_round(defense /
+  10)` for the defender and `random_round(breakthrough / 10)` for the attacker; hit chance 10% while defenses are
+  left, 40% after; per hit `1d2 × 0.06` strength and `1d4 × 0.053` organisation, times the piercing factor; night
+  `× (1 − 0.5)` on attacks; at least `COMBAT_MINIMUM_TIME` hours.
+- **Guesses** (`sim::land_combat::Guesses`): night is 19:00–6:00 and the battle starts at 13:00; a side stops at
+  zero organisation or strength; both sides fire on the state at the start of the hour; if both stop in the same
+  hour the attack fails; a shooter whose armor exceeds the target's piercing uses the `*_ARMOR_ON_SOFT_DICE_SIZE`
+  dice instead of the normal ones; manpower lost = share of strength lost × manpower.
+- Comparison with O2 (`crates/sim/tests/land_combat.rs`, 1000 runs each, 2026-11-22):
+
+  | | Original (100 runs) | Ours, no night | Ours, night 19:00–6:00 |
+  |---|---|---|---|
+  | Attacker wins | 0% | 0% | 0% |
+  | Duration | 660 h | 611 h | 997 h |
+  | Attacker organisation lost | 59.09 | 60.00 | 60.00 |
+  | Attacker manpower lost | 1120 | 1636 | 1634 |
+  | Defender organisation lost | 20.72 | 23.54 | 28.71 |
+  | Defender manpower lost | 392 | 640 | 781 |
+
+- Comparison with O2/O2b (`crates/sim/tests/land_combat.rs`, 1000 runs each, 2026-11-22):
+
+  | | Original (1000 runs) | Ours, no night | Ours, night 19:00–6:00 |
+  |---|---|---|---|
+  | Attacker wins | 0% | 0% | 0% |
+  | Duration | 662 h | 611 h | 997 h |
+  | Duration, one battle's deviation | ≈ 21 h | 33 h | 56 h |
+  | Attacker organisation lost | 59.10 | 60.00 | 60.00 |
+  | Attacker manpower lost | 1123 | 1636 | 1634 |
+  | Defender organisation lost | 20.79 | 23.54 | 28.71 |
+  | Defender organisation, one battle's deviation | ≈ 1.8 | 2.4 | 2.8 |
+  | Defender manpower lost | 394 | 640 | 781 |
+
+  **Does not agree** (the duration is 51 h off against a tolerance of about 4 h). What it shows: the night guess as
+  written is wrong (too slow); without night the duration is 8% short and the defender loses 13% too much
+  organisation; our battles vary more than the original's (33 h against 21 h), so the original has less randomness
+  somewhere; our manpower losses are about 1/0.7 of the original's for the attacker (1636 × 0.7 = 1145 against
+  1123), a hint that `EQUIPMENT_COMBAT_LOSS_FACTOR = 0.7` or a similar factor applies to reported losses (not
+  checked); the original's attacker stops with 0.90 organisation left, almost always the same, ours at zero. These
+  are not tuned.
+- Oracle O2c (2026-11-22): `combat_analyzer` with a day limit (`... 1000 1`, `... 1000 2`, `... 1000 5`,
+  `... 1000 10`, and later `... 1 1` with the game running for one in-game day) printed **nothing**, not even the
+  echo of the command, and `game.log` shows only the war declaration. The day limit is unusable as an instrument.
+  Instead, scenario O2d varies the size of both divisions (1, 2, 3 and 6 infantry battalions): the number of attacks
+  and defenses per hour changes, which separates rounding rules, night and the stopping rule. Our predictions for
+  each size are printed by `crates/sim/tests/land_combat.rs` (no night: INF3 ≈ 1365 h, INF2 ≈ 2120 h, INF1 ≈ 1797 h
+  with the one-battalion attacker destroyed by strength loss before its organisation runs out).
+- Oracle O2d (2026-11-22, played as ENG, `disable_weather`, 1000 runs each; the defender won every run):
+
+  | Size | Attacker org | Attacker manpower | Attacker equipment | Defender org | Defender manpower | Defender equipment | Duration |
+  |---|---|---|---|---|---|---|---|
+  | INF6 (O2b) | 59.09679 | 1123 | 112.369 | 20.78852 | 394 | 39.44 | 27 d 14 h = 662 h |
+  | INF3 | 59.07396 | 1122 | 112.26 | 15.25124 | 290 | 29.002 | 48 d 6 h = 1158 h |
+  | INF2 | 59.07351 | 1122 | 112.295 | 10.81208 | 205 | 20.573 | 63 d 15 h = 1527 h |
+
+  Read from it:
+  - **The attacker always loses the same absolute amount**: about 59.07 organisation and 1122 manpower (= 28.05
+    HP at 25 HP per 1000 manpower), whatever the division size (37% of INF3, 56% of INF2). Organisation and strength
+    fall together hit by hit, so the attacker absorbs the same number of hits before it stops.
+  - **Reported losses are 0.7 of the strength damage**: per hit the expected damage is `2.5 × 0.053 = 0.1325`
+    organisation and `1.5 × 0.06 = 0.09` strength, ratio 1.472; the observed ratio is 59.07 / 28.05 = 2.106 =
+    1.472 / 0.70. Equipment lost is the same share. This matches `EQUIPMENT_COMBAT_LOSS_FACTOR = 0.70`; whether the
+    factor applies to the reported numbers only or to the strength actually lost is not known yet.
+  - Hits on the attacker per hour (0.1325 organisation per hit): INF6 0.673, INF3 0.385, INF2 0.292.
+  - Ours (no night): INF6 611 h, INF3 1365 h, INF2 2120 h. The original's battles shorten less with size than ours:
+    small divisions hit relatively more often in the original. Candidate causes (rounding, the strength output steps,
+    night) are to be tested as variants against all sizes together, not fitted one at a time.
+- Oracle O2d, INF1 (2026-11-22, new game, alone, 1000 runs): attacker org 40.06947, manpower 741, equipment 74.12;
+  defender org 7.57463, manpower 143, equipment 14.375; 83 d 20 h = 2012 h; the defender "won" every run.
+  - **741 of 1000 manpower is more than 0.7 × 1000**, so the 0.7 factor is not only on the report: the strength
+    actually lost per hit is `0.7 × 1d2 × 0.06`. Since this run, `sim::land_combat` applies
+    `EQUIPMENT_COMBAT_LOSS_FACTOR` to the strength damage (`CombatRules::strength_loss`; that this define is the
+    cause is a guess, its value and comment fit).
+  - **Guess: `combat_analyzer` stops a battle after 84 days (2016 h).** The INF1 attacker still had about 20
+    organisation and 26% strength, yet every run ended at 2012 h on average, just under 84 days. Our INF1 battles cut
+    at 2016 h give, without night, attacker org 41.89 / manpower 797 and defender org 8.62 / manpower 164 (original
+    40.07 / 741 and 7.57 / 143); with night 19:00–6:00, 32.08 / 610 and 7.62 / 145.
+- Comparison after the strength-loss change (1000 runs each, no night; the night 19:00–6:00 variant is slower for
+  every size: 952, 2049, 2694 h):
+
+  | Size | Duration, original | Duration, ours | Defender org, original | Defender org, ours | Attacker manpower, original | Attacker manpower, ours |
+  |---|---|---|---|---|---|---|
+  | INF6 | 662 h | 600 h | 20.79 | 24.39 | 1123 | 1145 |
+  | INF3 | 1158 h | 1290 h | 15.25 | 22.96 | 1122 | 1146 |
+  | INF2 | 1527 h | 2001 h | 10.81 | 20.71 | 1122 | 1143 |
+  | INF1 (cut at 84 d) | 2012 h | 2016 h | 7.57 | 8.62 | 741 | 797 |
+
+  The attacker's losses now agree within 2–8%. The durations do not: ours are too short for INF6 and too long for
+  INF3 and INF2, and our defender loses far too much organisation in the smaller sizes. No single night length fixes
+  all sizes, so the next step is to test variants of the rules (how attacks and defenses are rounded, how strength
+  scales the output, night length, when a side stops) against all four sizes at once.

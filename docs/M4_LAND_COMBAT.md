@@ -10,7 +10,10 @@ Combat is random, so single battles are not compared. The original's `combat_ana
 many times and prints averages (see `oracle/README.md`, O2). We run the same battle the same number of times with
 different seeds and compare the averages: battle duration, winner, strength and organisation lost on each side. A
 result agrees when our mean is within the combined statistical error (initially: 3 standard errors) of the
-original's mean. The exact tolerance is fixed once O2 shows what the original prints.
+original's mean. O2 showed that the original prints means only (wins, organisation damage, manpower and equipment
+lost per side, duration), so its spread is measured from repeated batches (O2b, done: one battle varies by about 21 h); the tolerance
+is 3 combined standard errors of the 1000-run means (`CANON.md`), about ±4 h for the duration.
+First reference (O2): 6 infantry against 6 infantry on plains, the attacker loses every time, ≈ 27.5 days.
 
 ## Sources so far
 
@@ -46,14 +49,16 @@ works, whether combat order within an hour matters.
 
 ## Steps
 
-1. **Oracle O2 and O3** (maintainer runs them, see `oracle/README.md`): output format of `combat_analyzer`; stats
+1. **Oracle O2 and O3** (done 2026-11-22, see `oracle/README.md` and `CANON.md`): output format of `combat_analyzer`; stats
    the game shows for a known template.
 2. **Division stats** (`sim::division`): battalion stats from equipment and sub-unit modifiers; division stats by the
    wiki's aggregation rules. Compare with O3. Technology and doctrine modifiers wait for the script layer (M5): until
    then the comparison uses countries and templates where they can be accounted for by hand, and the difference is
    documented.
 3. **One-on-one combat** (`sim::land_combat`): the hourly loop above for one attacker against one defender in one
-   province, no terrain, no tactics, no reserves. Compare with `combat_analyzer` on the same pair.
+   province, no terrain, no tactics, no reserves. Compare with `combat_analyzer` on the same pair. **First version
+   written** (2026-11-22): same winner as O2, duration and losses off by 7–60% (`CANON.md`); O2d (division sizes) is to locate the
+   difference before anything is tuned.
 4. Add, one at a time and each with its own oracle scenario: terrain and rivers, multiple divisions and targeting,
    reserves and width, tactics and phases, night, entrenchment and planning, armor and piercing, experience,
    retreat and the end of battle.

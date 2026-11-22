@@ -28,7 +28,10 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | Id | Question | Status |
 |----|----------|--------|
 | O1 | Leap years; how hours are shown | **done** (no 29 February; midnight is `24:00`, then `1:00` of the next day) |
-| O2 | What `combat_analyzer` does and prints | two attempts refused (see below); third attempt to run |
+| O2 | What `combat_analyzer` does and prints | **done** (third attempt; results in `docs/CANON.md`, "Land combat resolution") |
+| O2b | How much the 100-run means vary between batches | **done** (`docs/CANON.md`: one battle varies by about 21 h) |
+| O2c | Losses after a fixed number of days (damage rate, night) | **does not work**: with a day limit nothing is printed |
+| O2d | The same battle with divisions of 1, 2, 3 and 6 battalions | **done** (`docs/CANON.md`); INF1 hints at an 84-day limit |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -57,12 +60,21 @@ in January (sources in the files' comments). So the tags are now **ENG** and **F
 3. Copy back: everything the console prints (screenshots are fine; the console prints each reply **above** the
    command it answers), and whether the map showed a battle near Niamey.
 
-If it still fails, also try the variant without OOB names in the other order:
-`combat_analyzer FRA ENG CF_ORACLE_INF6_A CF_ORACLE_INF6_B` (perhaps OOB1 belongs to TAG2), and check in the outliner
-whether divisions "CF Oracle INF6 A/B" exist at all.
+Result (2026-11-22): it worked. TAG1 attacks, the defender won all runs, about 27.5 days per battle; the full table is
+in `docs/CANON.md`, "Land combat resolution".
 
-What we learn: the output format of a successful run, which side attacks, and the first measured averages
-(duration, organisation and manpower losses, wins).
+### O2b: spread of the means
+
+`combat_analyzer` prints only means. To know how close our means must be, we need to know how much the game's own
+means move from one batch to the next.
+
+1. Same setup as O2 (oracle playset, 1936, paused, `disable_weather`).
+2. Run `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6_B 100` **five times**, then
+   `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6_B 1000` once.
+3. Screenshot the console (scroll if needed).
+
+What we learn: the batch-to-batch spread of every number (organisation, manpower, equipment, duration), which sets the
+tolerance for comparing with our simulation; the 1000-run batch gives the most precise reference means.
 
 ### O3: division stats in the game's interface
 
@@ -82,3 +94,26 @@ or the average is over line battalions only. In a new template of **one infantry
 the readings differ: 4.7 (all battalions and companies) or 4.4 (line only). Result (2026-11-22): **4.7**, so the
 average includes support companies and the designer truncates; organisation 30.0 confirmed again that support
 companies count in its average. All values in `docs/CANON.md`.
+
+### O2c: losses after a fixed number of days (does not work)
+
+`combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6_B 1000 <days>` for 1, 2, 5 and 10 days, and `... 1 1` with
+the game running one in-game day, printed nothing, not even the echo of the command (2026-11-22). The day limit is
+not usable; O2d replaces it.
+
+### O2d: division sizes
+
+The same battle with smaller divisions. Fewer battalions mean fewer attacks and defenses per hour, so rounding,
+night and the stopping rule change the result in different ways for each size; `crates/sim/tests/land_combat.rs`
+prints our prediction for each.
+
+1. Same setup as O2 (oracle playset, new 1936 game, paused, `disable_weather`). The mod now has the OOBs
+   `CF_ORACLE_INF1_A/B`, `CF_ORACLE_INF2_A/B`, `CF_ORACLE_INF3_A/B` next to `CF_ORACLE_INF6_A/B`.
+2. Run, one at a time:
+   - `combat_analyzer ENG FRA CF_ORACLE_INF3_A CF_ORACLE_INF3_B 1000`
+   - `combat_analyzer ENG FRA CF_ORACLE_INF2_A CF_ORACLE_INF2_B 1000`
+   - `combat_analyzer ENG FRA CF_ORACLE_INF1_A CF_ORACLE_INF1_B 1000`
+3. Screenshot the console.
+
+What we learn: duration and losses as a function of size. Each hypothesis (no night, night of some length,
+random or ordinary rounding, stopping before zero organisation) predicts a different curve.

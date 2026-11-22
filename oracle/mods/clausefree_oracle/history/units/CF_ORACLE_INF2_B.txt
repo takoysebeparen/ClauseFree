@@ -1,0 +1,22 @@
+# ClauseFree oracle scenario O2d: one division of 2 infantry battalion(s), no support companies, in province 2056 (Niamey, owner FRA).
+# Same place and conditions as CF_ORACLE_INF6_A/B (see the comment there); only the size differs. Sizes 1, 2, 3 and 6
+# change the number of attacks and defenses per hour, which tells apart rounding rules, night and the stopping rule.
+
+division_template = {
+	name = "CF Oracle INF2"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF Oracle INF2 B"
+		location = 2056
+		division_template = "CF Oracle INF2"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+}
