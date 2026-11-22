@@ -717,3 +717,46 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   INF3 and INF2, and our defender loses far too much organisation in the smaller sizes. No single night length fixes
   all sizes, so the next step is to test variants of the rules (how attacks and defenses are rounded, how strength
   scales the output, night length, when a side stops) against all four sizes at once.
+- Variant sweep (2026-11-22, no new game data; `crates/sim/tests/land_combat_variants.rs`, ignored by default, run
+  with `cargo test -p sim --release --test land_combat_variants -- --ignored --nocapture`). Each variant changes
+  `sim::land_combat::Guesses` and runs 1000 battles per size; score = sum over the four sizes of the squared
+  relative errors of duration (INF1: attacker organisation, since its battles are cut) and defender organisation.
+  Two factors the wiki lists but the model lacked were tried: **experience** (oracle divisions have
+  `start_experience_factor = 0`; `UNIT_EXP_LEVELS = { 0.1, ... }`, `EXPERIENCE_COMBAT_FACTOR = 0.25`; the wiki gives
+  −25% for green) and **combat tactics** (`common/combat_tactics.txt`, re-picked every `TACTIC_SWAP_FREQUENCEY = 12`
+  h; without generals the attacker has Attack, +5% attacker damage, or Shock, −25% defender damage, weight 4 each,
+  and the defender Defend, +5% defender damage; averaged as ×1.025 / ×0.925, a guess). Results (error of duration
+  INF6 / INF3 / INF2, of defender organisation INF6 / INF3 / INF2 / INF1):
+
+  | Variant | Score | Duration | Defender org |
+  |---|---|---|---|
+  | A wiki rules, no night | 1.26 | −9% / +11% / +31% | +17% / +51% / +92% / +14% |
+  | B wiki rules, night 19:00–6:00 | 3.06 | +44% / +77% / +76% | +40% / +79% / +93% / +1% |
+  | C A, 6 night hours | 1.71 | +11% / +37% / +50% | +26% / +62% / +92% / +9% |
+  | D A, attacks not scaled by strength | 3.19 | −24% / −13% / −1% | +16% / +57% / +122% / +111% |
+  | E A, attacks scaled linearly by strength | 1.08 | −19% / −1% / +19% | +11% / +43% / +87% / +19% |
+  | F A, expected values, no rounding or dice | 1.50 | −10% / +11% / +33% | +17% / +51% / +94% / +38% |
+  | G A, green −25% | 1.20 | +21% / +49% / +47% | +18% / +51% / +62% / −3% |
+  | I A, green and tactics | 2.13 | +31% / +63% / +60% | +30% / +70% / +81% / +3% |
+  | K I, defenses scaled by strength steps | 0.82 | +18% / +34% / +36% | +18% / +42% / +56% / 0% |
+  | M I, damage per hit × shooter's strength steps ÷ target's strength | 0.74 | +31% / +45% / +27% | +17% / +28% / +17% / −35% |
+  | P fitted: M without rounding, damage ×1.1 attacker / ×1.2 defender | 0.06 | +1% / +4% / +11% | −4% / −1% / +8% / −20% |
+
+  **No variant agrees** within the tolerance (about ±4 h on duration); even the fitted one is 165 h off on INF2 and
+  20% off on INF1, and its two damage factors are free parameters fitted to these numbers, not rules. Read from
+  the sweep:
+  - The wiki's random rounding is not the cause: replacing it by expected values (F) barely changes INF6–INF2.
+  - Night in any length makes every size worse, consistently with O2 (the original is faster than our 19:00–6:00
+    night). Whether `combat_analyzer` has night at all is unknown.
+  - Experience −25% and the tactics average, both documented, make the durations worse on their own; they could
+    still be real and offset by a factor we lack.
+  - The shape of the error is the same in every variant: in the original, as the attacker loses strength its own
+    damage falls faster than linearly (about as its strength squared, from the defender's organisation losses),
+    while the damage it takes grows (about as 1 / its strength, from the attacker's losses per hour: 0.0199,
+    0.0193, 0.0170, 0.0149 organisation per hour per battalion for INF1, INF2, INF3, INF6). Small divisions lose
+    a larger share of strength, which is why they "hit relatively more" in O2d. No documented rule gives this.
+  - Open hypotheses for the next oracle runs (need game data): a battle between divisions of **different** sizes
+    (INF6 attacking INF2 and INF2 attacking INF6) separates "depends on the shooter's strength" from "depends on the
+    target's strength"; a battle with one side at reduced starting strength (`start_equipment_factor = 0.5`) shows
+    directly how strength changes output and damage taken; and the battle screen at a known hour shows whether
+    night and which tactics apply in `combat_analyzer`.

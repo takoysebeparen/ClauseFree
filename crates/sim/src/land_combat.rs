@@ -56,7 +56,30 @@ pub struct CombatRules {
     pub minimum_hours: u32,
 }
 
-/// What the rules need but no source gives yet. Each field is a guess recorded in `docs/CANON.md`.
+/// How a value follows the current share of strength `s` (current HP / maximum HP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scaling {
+    /// Does not depend on strength.
+    None,
+    /// Times `s`.
+    Linear,
+    /// Times `s` rounded down to tenths (the wiki's rule for damage output).
+    Steps,
+}
+
+/// How the hourly numbers of attacks and defenses are made whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counting {
+    /// [`random_round`] (the wiki's rule), then each attack rolls to hit and rolls its dice.
+    RandomRound,
+    /// No rounding and no dice: the expected damage of fractional attacks against fractional defenses.
+    /// Deterministic; a variant for testing whether rounding is the cause of a difference.
+    Expected,
+}
+
+/// What the rules need but no source gives yet. Each field is a guess recorded in `docs/CANON.md`. The defaults are
+/// the wiki's rules plus the first guesses; the other values exist so that variants can be tested against the
+/// oracle (`crates/sim/tests/land_combat_variants.rs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guesses {
     /// `night[h - 1]` tells whether hour `h` (1..=24, as the game shows it) is night.
@@ -65,17 +88,45 @@ pub struct Guesses {
     pub first_hour: u32,
     /// A side stops fighting when its organisation is at or below this value (or its strength is zero).
     pub stop_at_org: Fixed,
+    pub counting: Counting,
+    /// How the shooter's number of attacks follows its strength.
+    pub attacks_scale: Scaling,
+    /// How the target's number of defenses follows its strength.
+    pub defenses_scale: Scaling,
+    /// How the damage of one hit follows the shooter's strength.
+    pub damage_scale: Scaling,
+    /// Whether the damage of one hit is divided by the target's share of strength.
+    pub damage_taken_inverse: bool,
+    /// Factor on attacks and defenses of both sides (for example 0.75 for "green" divisions, wiki).
+    pub experience: Fixed,
+    /// Factor on the damage of the attacker's hits (for example the average of combat tactics).
+    pub attacker_damage: Fixed,
+    /// Factor on the damage of the defender's hits.
+    pub defender_damage: Fixed,
 }
 
 impl Default for Guesses {
-    /// Night from 19:00 to 6:00 (12 of 24 hours), the battle starting at 13:00, a side stopping at zero organisation.
+    /// Night from 19:00 to 6:00 (12 of 24 hours), the battle starting at 13:00, a side stopping at zero organisation;
+    /// attacks scaled by strength in steps of 10%, nothing else scaled; no experience or tactics factors.
     fn default() -> Guesses {
         let mut night = [false; 24];
         for (i, n) in night.iter_mut().enumerate() {
             let hour = i + 1;
             *n = hour >= 19 || hour <= 6;
         }
-        Guesses { night, first_hour: 13, stop_at_org: Fixed::ZERO }
+        Guesses {
+            night,
+            first_hour: 13,
+            stop_at_org: Fixed::ZERO,
+            counting: Counting::RandomRound,
+            attacks_scale: Scaling::Steps,
+            defenses_scale: Scaling::None,
+            damage_scale: Scaling::None,
+            damage_taken_inverse: false,
+            experience: Fixed::ONE,
+            attacker_damage: Fixed::ONE,
+            defender_damage: Fixed::ONE,
+        }
     }
 }
 
@@ -83,6 +134,18 @@ impl Guesses {
     /// The same guesses without night (for measuring how much night matters).
     pub fn without_night(mut self) -> Guesses {
         self.night = [false; 24];
+        self
+    }
+
+    /// The same guesses with `hours` night hours a day starting at 19:00.
+    pub fn with_night_hours(mut self, hours: u32) -> Guesses {
+        self.night = [false; 24];
+        for i in 0..hours.min(24) {
+            let hour = (18 + i) % 24 + 1;
+            if let Some(n) = self.night.get_mut(hour as usize - 1) {
+                *n = true;
+            }
+        }
         self
     }
 }
@@ -201,11 +264,21 @@ struct Side<'a> {
 }
 
 impl Side<'_> {
-    /// Own strength as a share of the maximum, rounded down to tenths.
-    fn output_factor(&self) -> Fixed {
-        let ratio = self.strength.checked_div(self.stats.hp).unwrap_or(Fixed::ZERO);
-        let tenths = (ratio * Fixed::from_int(10)).trunc().clamp(0, 10);
-        Fixed::from_int(tenths).checked_div(Fixed::from_int(10)).unwrap_or(Fixed::ZERO)
+    /// Own strength as a share of the maximum (0..=1).
+    fn share(&self) -> Fixed {
+        self.strength.checked_div(self.stats.hp).unwrap_or(Fixed::ZERO).clamp(Fixed::ZERO, Fixed::ONE)
+    }
+
+    /// The factor `scaling` gives at the current strength.
+    fn factor(&self, scaling: Scaling) -> Fixed {
+        match scaling {
+            Scaling::None => Fixed::ONE,
+            Scaling::Linear => self.share(),
+            Scaling::Steps => {
+                let tenths = (self.share() * Fixed::from_int(10)).trunc().clamp(0, 10);
+                Fixed::from_int(tenths).checked_div(Fixed::from_int(10)).unwrap_or(Fixed::ZERO)
+            }
+        }
     }
 
     fn stopped(&self, guesses: &Guesses) -> bool {
@@ -224,31 +297,53 @@ pub fn random_round(x: Fixed, rng: &mut Rng) -> u32 {
 }
 
 /// Damage one side deals to the other in one hour: (organisation, strength).
+#[allow(clippy::too_many_arguments)]
 fn fire(
     shooter: &Side,
     target: &Side,
     target_defense: Fixed,
+    damage: Fixed,
     night: bool,
     rules: &CombatRules,
+    guesses: &Guesses,
     rng: &mut Rng,
 ) -> (Fixed, Fixed) {
     let s = shooter.stats;
     let t = target.stats;
     let ten = Fixed::from_int(10);
     let mut attack = s.soft_attack * (Fixed::ONE - t.hardness) + s.hard_attack * t.hardness;
-    attack = attack * shooter.output_factor();
+    attack = attack * shooter.factor(guesses.attacks_scale) * guesses.experience;
     if night {
         attack = attack * (Fixed::ONE + rules.night_penalty);
     }
-    let attacks = random_round(attack.checked_div(ten).unwrap_or(Fixed::ZERO), rng);
-    let mut defenses = random_round(target_defense.checked_div(ten).unwrap_or(Fixed::ZERO), rng);
+    let defense = target_defense * target.factor(guesses.defenses_scale) * guesses.experience;
+    let attack = attack.checked_div(ten).unwrap_or(Fixed::ZERO);
+    let defense = defense.checked_div(ten).unwrap_or(Fixed::ZERO);
 
     // Guess: the shooter's armor above the target's piercing replaces the dice (the defines call them "extra").
     let armored = s.armor > t.piercing;
     let (str_dice, org_dice) =
         if armored { (rules.str_armor_dice, rules.org_armor_dice) } else { (rules.str_dice, rules.org_dice) };
-    let factor = rules.piercing_factor(s.piercing, t.armor);
+    let mut factor = rules.piercing_factor(s.piercing, t.armor) * damage * shooter.factor(guesses.damage_scale);
+    if guesses.damage_taken_inverse {
+        // At least 1% strength, so that the factor stays bounded.
+        let share = target.share().max(Fixed::ONE.checked_div(Fixed::from_int(100)).unwrap_or(Fixed::ONE));
+        factor = factor.checked_div(share).unwrap_or(factor);
+    }
 
+    if guesses.counting == Counting::Expected {
+        let covered = attack.min(defense).max(Fixed::ZERO);
+        let open = (attack - covered).max(Fixed::ZERO);
+        let hits = covered * rules.hit_with_defense + open * rules.hit_without_defense;
+        let mean =
+            |dice: u32| Fixed::from_int(i64::from(dice) + 1).checked_div(Fixed::from_int(2)).unwrap_or(Fixed::ONE);
+        let strength = hits * mean(str_dice) * rules.str_damage * rules.strength_loss * factor;
+        let org = hits * mean(org_dice) * rules.org_damage * factor;
+        return (org, strength);
+    }
+
+    let attacks = random_round(attack, rng);
+    let mut defenses = random_round(defense, rng);
     let mut org = Fixed::ZERO;
     let mut strength = Fixed::ZERO;
     for _ in 0..attacks {
@@ -287,8 +382,9 @@ pub fn battle(
         hours += 1;
 
         // Both sides fire on the state at the start of the hour; damage lands afterwards.
-        let (org_to_d, str_to_d) = fire(&a, &d, defender.defense, night, rules, rng);
-        let (org_to_a, str_to_a) = fire(&d, &a, attacker.breakthrough, night, rules, rng);
+        let (org_to_d, str_to_d) = fire(&a, &d, defender.defense, guesses.attacker_damage, night, rules, guesses, rng);
+        let (org_to_a, str_to_a) =
+            fire(&d, &a, attacker.breakthrough, guesses.defender_damage, night, rules, guesses, rng);
         a.organisation = (a.organisation - org_to_a).max(Fixed::ZERO);
         a.strength = (a.strength - str_to_a).max(Fixed::ZERO);
         d.organisation = (d.organisation - org_to_d).max(Fixed::ZERO);
