@@ -64,6 +64,12 @@ pub struct CombatRules {
     pub minimum_hours: u32,
     /// `TACTIC_SWAP_FREQUENCEY`: hours between tactic picks.
     pub tactic_swap_hours: u32,
+    /// `UNIT_EXPERIENCE_PER_COMBAT_HOUR`: experience (0..=1) a division gains per hour of battle.
+    pub experience_per_hour: Fixed,
+    /// `UNIT_EXP_LEVELS`: experience needed for each level above "green", in file order.
+    pub experience_levels: Vec<Fixed>,
+    /// `EXPERIENCE_COMBAT_FACTOR`: combat factor per level (wiki: green −25%, trained 0, regular +25%, ...).
+    pub experience_step: Fixed,
 }
 
 /// How a value follows the division's state: its share of equipment `e` and of manpower `m` (both 0..=1; for a
@@ -114,8 +120,22 @@ pub struct Guesses {
     pub damage_scale: Scaling,
     /// Whether the damage of one hit is divided by the target's share of strength.
     pub damage_taken_inverse: bool,
-    /// Factor on attacks and defenses of both sides (for example 0.75 for "green" divisions, wiki).
+    /// Factor on attacks and defenses of both sides (for example 0.75 for "green" divisions, wiki). Used only when
+    /// `experience_gain` is off.
     pub experience: Fixed,
+    /// Both divisions start with no experience ("green") and gain `experience_per_hour` each hour of battle; the
+    /// factor on each side's attacks and defenses is then its level's: `1 + step × (levels reached − 1)` (wiki,
+    /// "Experience": land units change by whole levels).
+    pub experience_gain: bool,
+    /// With `experience_gain`: strength lost also removes the same share of the division's experience
+    /// (`EXPERIENCE_LOSS_FACTOR = 1`, "percentage of experienced soldiers who die when manpower is removed").
+    pub experience_lost_with_strength: bool,
+    /// With `experience_gain`: each side's gain per hour is multiplied by the enemy's strength over its own
+    /// (hypothesis: fighting a stronger enemy teaches more).
+    pub experience_by_enemy_strength: bool,
+    /// With `experience_gain`: factor on `experience_per_hour` (oracle O2h: an INF2–INF2 battle lost the green
+    /// penalty between 481 and 732 hours, faster than the define alone gives).
+    pub experience_rate: Fixed,
     /// Factor on the damage of the attacker's hits (for example the average of combat tactics).
     pub attacker_damage: Fixed,
     /// Factor on the damage of the defender's hits.
@@ -143,6 +163,10 @@ impl Default for Guesses {
             damage_scale: Scaling::None,
             damage_taken_inverse: false,
             experience: Fixed::ONE,
+            experience_gain: false,
+            experience_lost_with_strength: false,
+            experience_by_enemy_strength: false,
+            experience_rate: Fixed::ONE,
             attacker_damage: Fixed::ONE,
             defender_damage: Fixed::ONE,
         }
@@ -278,6 +302,7 @@ impl CombatRules {
         }
         let minimum = number("COMBAT_MINIMUM_TIME")?;
         let swap = number("TACTIC_SWAP_FREQUENCEY")?;
+        let experience_levels = list("UNIT_EXP_LEVELS")?;
         Ok(CombatRules {
             str_dice: dice("LAND_COMBAT_STR_DICE_SIZE")?,
             org_dice: dice("LAND_COMBAT_ORG_DICE_SIZE")?,
@@ -296,6 +321,9 @@ impl CombatRules {
                 .ok()
                 .filter(|h| *h > 0)
                 .ok_or_else(|| CombatError::MissingDefine(format!("{SECTION}.TACTIC_SWAP_FREQUENCEY")))?,
+            experience_per_hour: number("UNIT_EXPERIENCE_PER_COMBAT_HOUR")?,
+            experience_levels,
+            experience_step: number("EXPERIENCE_COMBAT_FACTOR")?,
         })
     }
 
@@ -311,6 +339,14 @@ impl CombatRules {
             .find(|(threshold, _)| ratio >= *threshold)
             .or(self.piercing.last())
             .map_or(Fixed::ONE, |(_, value)| *value)
+    }
+
+    /// Combat factor of a division with `experience`: green (below the first level) `1 − step`, then `+ step` per
+    /// level reached.
+    pub fn experience_factor(&self, experience: Fixed) -> Fixed {
+        let reached = self.experience_levels.iter().filter(|level| experience >= **level).count();
+        let reached = i64::try_from(reached).unwrap_or(0);
+        Fixed::ONE + self.experience_step * Fixed::from_int(reached - 1)
     }
 }
 
@@ -348,9 +384,22 @@ struct Side<'a> {
     /// Share of the full equipment the division has (0..=1).
     equipment: Fixed,
     organisation: Fixed,
+    /// Hours of battle counted towards experience, when [`Guesses::experience_gain`] is on. Kept as hours, not as
+    /// experience, because one hour's gain (`0.0001 × 1.528`) is finer than `Fixed` resolves.
+    experience_hours: Fixed,
 }
 
 impl Side<'_> {
+    /// The factor experience gives this division's attacks and defenses.
+    fn experience_factor(&self, rules: &CombatRules, guesses: &Guesses) -> Fixed {
+        if guesses.experience_gain {
+            let experience = self.experience_hours * rules.experience_per_hour * guesses.experience_rate;
+            rules.experience_factor(experience)
+        } else {
+            guesses.experience
+        }
+    }
+
     /// Own strength (manpower) as a share of the maximum (0..=1).
     fn share(&self) -> Fixed {
         self.strength.checked_div(self.stats.hp).unwrap_or(Fixed::ZERO).clamp(Fixed::ZERO, Fixed::ONE)
@@ -371,11 +420,14 @@ impl Side<'_> {
     }
 
     /// Takes `strength` damage: manpower falls by it, equipment by the same share of what is left.
-    fn lose_strength(&mut self, strength: Fixed) {
+    fn lose_strength(&mut self, strength: Fixed, guesses: &Guesses) {
         let before = self.strength;
         self.strength = (self.strength - strength).max(Fixed::ZERO);
         let kept = self.strength.checked_div(before).unwrap_or(Fixed::ZERO);
         self.equipment = (self.equipment * kept).max(Fixed::ZERO);
+        if guesses.experience_lost_with_strength {
+            self.experience_hours = (self.experience_hours * kept).max(Fixed::ZERO);
+        }
     }
 
     fn stopped(&self, guesses: &Guesses) -> bool {
@@ -417,12 +469,16 @@ fn fire(
     let t = target.stats;
     let ten = Fixed::from_int(10);
     let mut attack = s.soft_attack * (Fixed::ONE - t.hardness) + s.hard_attack * t.hardness;
-    attack = attack * shooter.factor(volley.attack_scale) * guesses.experience * volley.tactic.max(Fixed::ZERO);
+    attack = attack
+        * shooter.factor(volley.attack_scale)
+        * shooter.experience_factor(rules, guesses)
+        * volley.tactic.max(Fixed::ZERO);
     if volley.night {
         attack = attack * (Fixed::ONE + rules.night_penalty);
     }
     let damage = volley.damage;
-    let defense = volley.target_defense * target.factor(volley.defense_scale) * guesses.experience;
+    let defense =
+        volley.target_defense * target.factor(volley.defense_scale) * target.experience_factor(rules, guesses);
     let attack = attack.checked_div(ten).unwrap_or(Fixed::ZERO);
     let defense = defense.checked_div(ten).unwrap_or(Fixed::ZERO);
 
@@ -494,10 +550,20 @@ pub fn battle_with(
 ) -> BattleResult {
     let start_a = setup.attacker_equipment.clamp(Fixed::ZERO, Fixed::ONE);
     let start_d = setup.defender_equipment.clamp(Fixed::ZERO, Fixed::ONE);
-    let mut a =
-        Side { stats: attacker, strength: attacker.hp, equipment: start_a, organisation: attacker.organisation };
-    let mut d =
-        Side { stats: defender, strength: defender.hp, equipment: start_d, organisation: defender.organisation };
+    let mut a = Side {
+        stats: attacker,
+        strength: attacker.hp,
+        equipment: start_a,
+        organisation: attacker.organisation,
+        experience_hours: Fixed::ZERO,
+    };
+    let mut d = Side {
+        stats: defender,
+        strength: defender.hp,
+        equipment: start_d,
+        organisation: defender.organisation,
+        experience_hours: Fixed::ZERO,
+    };
     let mut hours = 0;
     let mut winner = Winner::None;
     let (mut tactic_a, mut tactic_d) = (None, None);
@@ -535,9 +601,19 @@ pub fn battle_with(
         let (org_to_d, str_to_d) = fire(&a, &d, &attack, rules, guesses, rng);
         let (org_to_a, str_to_a) = fire(&d, &a, &answer, rules, guesses, rng);
         a.organisation = (a.organisation - org_to_a).max(Fixed::ZERO);
-        a.lose_strength(str_to_a);
+        a.lose_strength(str_to_a, guesses);
         d.organisation = (d.organisation - org_to_d).max(Fixed::ZERO);
-        d.lose_strength(str_to_d);
+        d.lose_strength(str_to_d, guesses);
+        if guesses.experience_gain {
+            // Guess: experience is gained at the end of each hour of battle, by both sides alike.
+            let (mut gain_a, mut gain_d) = (Fixed::ONE, Fixed::ONE);
+            if guesses.experience_by_enemy_strength {
+                gain_a = d.strength.checked_div(a.strength).unwrap_or(Fixed::ZERO);
+                gain_d = a.strength.checked_div(d.strength).unwrap_or(Fixed::ZERO);
+            }
+            a.experience_hours += gain_a;
+            d.experience_hours += gain_d;
+        }
 
         if hours < rules.minimum_hours {
             continue;
@@ -580,6 +656,9 @@ mod tests {
             night_penalty: f("-0.5"),
             minimum_hours: 4,
             tactic_swap_hours: 12,
+            experience_per_hour: f("0.0001"),
+            experience_levels: vec![f("0.1"), f("0.3"), f("0.75"), f("0.9")],
+            experience_step: f("0.25"),
         }
     }
 
@@ -610,8 +689,14 @@ mod tests {
     fn equipment_falls_with_manpower() {
         let stats = DivisionStats { hp: Fixed::from_int(10), ..Default::default() };
         let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
-        let mut side = Side { stats: &stats, strength: stats.hp, equipment: f("0.5"), organisation: Fixed::ZERO };
-        side.lose_strength(Fixed::from_int(2));
+        let mut side = Side {
+            stats: &stats,
+            strength: stats.hp,
+            equipment: f("0.5"),
+            organisation: Fixed::ZERO,
+            experience_hours: Fixed::ZERO,
+        };
+        side.lose_strength(Fixed::from_int(2), &Guesses::default());
         assert_eq!(side.share(), f("0.8"));
         assert_eq!(side.equipment, f("0.4"));
         assert_eq!(side.factor(Scaling::Product), f("0.32"));
@@ -627,5 +712,34 @@ mod tests {
         assert_eq!(r.piercing_factor(f("8"), f("10")), f("0.8"));
         assert_eq!(r.piercing_factor(f("6"), f("10")), f("0.65"));
         assert_eq!(r.piercing_factor(f("1"), f("10")), f("0.5"));
+    }
+
+    #[test]
+    fn experience_levels() {
+        let r = rules();
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        assert_eq!(r.experience_factor(Fixed::ZERO), f("0.75"));
+        assert_eq!(r.experience_factor(f("0.0999")), f("0.75"));
+        assert_eq!(r.experience_factor(f("0.1")), Fixed::ONE);
+        assert_eq!(r.experience_factor(f("0.3")), f("1.25"));
+        assert_eq!(r.experience_factor(Fixed::ONE), f("1.75"));
+        // 1000 hours of battle make a green division trained.
+        let mut xp = Fixed::ZERO;
+        for _ in 0..1000 {
+            xp += r.experience_per_hour;
+        }
+        assert_eq!(r.experience_factor(xp), Fixed::ONE, "{xp}");
+    }
+
+    #[test]
+    fn measured_experience_rate_makes_trained_at_hour_655() {
+        // Oracles O2h, O2h2: the green penalty disappeared at 19:00 on 28 January, the 655th hour of a battle started
+        // at 12:00 on 1 January, for both sides of INF2–INF2 and INF6–INF2.
+        let r = rules();
+        let rate = Fixed::parse("1.528").unwrap_or(Fixed::ZERO);
+        // As the battle computes it: hours × per hour × rate.
+        let after = |hours: i64| Fixed::from_int(hours) * r.experience_per_hour * rate;
+        assert_eq!(r.experience_factor(after(654)), Fixed::parse("0.75").unwrap_or(Fixed::ZERO));
+        assert_eq!(r.experience_factor(after(655)), Fixed::ONE);
     }
 }

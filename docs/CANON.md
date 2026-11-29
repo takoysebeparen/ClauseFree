@@ -841,3 +841,53 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     probably standing in for a rule we do not have; the remaining errors are the medium sizes lasting too long
     (3-3 +11%, 2-2 +14%) and the weak or small defender dealing too little (6-2 −18%, 6-6H −21%, 1-1 −25%).
   - Defaults of `Guesses` stay the wiki's rules until a variant agrees.
+- Experience gained in battle (2026-11-29, same sweep, `Guesses::experience_gain`). The defines give
+  `UNIT_EXPERIENCE_PER_COMBAT_HOUR = 0.0001`, `UNIT_EXP_LEVELS = { 0.1, 0.3, 0.75, 0.9 }` and
+  `EXPERIENCE_COMBAT_FACTOR = 0.25`; the wiki ("Experience", read 2026-11-29) gives land divisions whole levels:
+  green −25%, trained (10%) 0, regular (30%) +25%, seasoned (75%) +50%, veterans (90%) +75%. If combat hours add
+  experience at that rate, a green division becomes trained after about 1000 hours, and **every battle the model gets
+  badly wrong lasts longer than that** (3-3, 2-2, 1-1, 6-2, 6-6H), while the short ones agree. Results (best
+  scaling as above: attacks `m·e`, defender attacks `e`, breakthrough `m·e`):
+
+  | Experience rule | Score | 6-6 | 3-3 | 2-2 | 1-1 | 6-2 | 2-6 | 6H-6 | 6-6H |
+  |---|---|---|---|---|---|---|---|---|---|
+  | constant −25% (before) | 0.196 | +2% +2% | +11% +8% | +14% +13% | −1% −25% | −2% −18% | −1% −6% | +1% 0% | −2% −21% |
+  | both sides gain 0.0001 per hour | 0.201 | +2% +2% | +5% +8% | +3% +14% | +15% −24% | −12% −18% | −1% −6% | +1% 0% | −13% −15% |
+  | gain, strength lost takes experience with it | 0.280 | +2% +2% | +5% +4% | +2% +7% | +16% −29% | −19% −29% | −1% −6% | +1% 0% | −13% −16% |
+  | gain × enemy strength / own strength | 0.180 | +2% +2% | +11% +15% | +8% +20% | +9% −20% | −1% +17% | −1% +2% | +1% 0% | −11% −11% |
+
+  - The equal gain fixes the medium battles' durations (3-3 +11% → +5%, 2-2 +14% → +3%) but makes the long battles
+    won by the stronger attacker too short (6-2, 6-6H). **None agrees within tolerance**; experience gain remains a
+    **hypothesis** that fits the shape of the errors. Defaults unchanged (off). ENG and FRA start with no unit
+    experience gain modifier (`experience_gain_army_unit_factor` appears only in ideas, traits, focuses and the
+    AI-difficulty modifier `diff_strong_ai_generic`).
+  - **Oracle O2h (2026-11-29), verified:** divisions **do** gain experience in battle. In a live INF2–INF2 battle
+    (started 1 Jan 12:00) both sides showed "experience −25%" at 481 hours and no experience line at 732 hours (the
+    attack then exactly base × tactic, so "trained" is a factor of 1.0, as the wiki says). The change came **sooner
+    than** `UNIT_EXPERIENCE_PER_COMBAT_HOUR` alone gives (1000 h): the gain is 1.37–2.08 × 0.0001 per hour, cause
+    unknown. Sweep with faster gain (both sides alike, same scaling as above): ×1.4 scores 0.235 and fixes the equal
+    battles (3-3 −1% +9%, 2-2 −1% +15%, 6-6 +2% +2%) but not the unequal ones (6-2 −16% −18%, 6-6H −17% −15%) or
+    1-1 (+19% −23%); ×1.5, ×1.7, ×2 are worse, and "× enemy / own strength" overshoots 6-2.
+  - **Oracle O2h, second run (2026-11-29), verified:** the experience line disappeared from **both** sides at the
+    same moment, between 18:00 and 20:00 on 28 January, i.e. after 654–656 hours of battle. So in this battle the
+    gain is 0.1 / 655 ≈ **1.53 × `UNIT_EXPERIENCE_PER_COMBAT_HOUR`** per hour for each side; what the extra 0.53
+    comes from is unknown (guess: a factor we have not found; the rate is used as measured). Both sides gain alike
+    although the defender deals about 5 times the organisation damage the attacker deals (0.0387 against 0.0071 per
+    hour, O2d), so **relative damage does not change unit experience**: `MAX_RELATIVE_COMBAT_DAMAGE_TO_MODIFY_XP`,
+    `XP_GAIN_FACTOR_FOR_MAX_RELATIVE_COMBAT_DAMAGE` and `XP_DECAY_RATE_PER_HOUR_IN_COMBAT` (whose comment says "you
+    gain more XP if you are doing more damage relative to enemy") must apply to other experience (country or
+    commanders).
+  - **Oracle O2h2 (2026-11-29), verified:** INF6 attacking INF2 (live battle from 1 Jan 12:00): the line
+    disappeared from both sides at the same moment, **exactly 19:00 on 28 January**, the 655th hour (the INF2–INF2
+    run agrees: between 18:00 and 20:00). So **division size does not change the gain** (`DIVISION_SIZE_FOR_XP`
+    must be for other experience), and the gain is the same for both sides whatever their size and damage. Hour 655
+    and not 654 puts the gain in (0.1 / 655, 0.1 / 654] = 1.5267–1.5291 × 0.0001 per hour; the model uses
+    **1.528** (`experience_rate`, a measured number whose cause is unknown) and keeps experience as hours of battle,
+    because 0.0001 × 1.528 is finer than `Fixed` resolves (a unit test pins hour 655). The French AI assigns a
+    commander to its division almost at once in live battles ("commander skill +13.75%" on its attack); in the
+    1000-run `combat_analyzer` mode that cannot matter much, since swapping the countries gave the same numbers (O2).
+  - Sweep with the measured rate (`experience_rate = 1.528`, all scalings of attacks and breakthrough): the best is
+    again attacks `m·e`, defender attacks `e`, breakthrough `m·e`, score 0.248: 6-6 +1% +2%, 3-3 −3% +9%, 2-2 −2%
+    +15%, 1-1 +21% −24%, 6-2 −17% −18%, 2-6 −1% −6%, 6H-6 +1% 0%, 6-6H −18% −14%. The equal battles now agree in
+    duration; what is left is the unequal ones (a strong attacker beats a weak defender too fast, and the weak
+    defender deals too little) and the capped 1-1 (where the 84-day cap is itself a guess).

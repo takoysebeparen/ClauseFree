@@ -35,6 +35,8 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2e | Divisions of different sizes (INF6 against INF2, both ways) | **done** (`docs/CANON.md`): damage taken does not depend on the target's size |
 | O2f | One side at half equipment (`start_equipment_factor = 0.5`) | **done**: output about linear in strength; equipment loss follows equipment share |
 | O2g | The battle screen of `combat_analyzer`: night, tactics | **done**: experience −25%, tactics add and multiply attack; no night shown |
+| O2h | Does a division gain experience during a long battle, and when does "experience −25%" go away? | **first run 2026-11-29**: yes, both sides between 481 h and 732 h; exact hour open (O2h2) |
+| O2h2 | The exact hour each side becomes trained, for equal (INF2–INF2) and unequal (INF6–INF2) divisions | **done**: both sides at exactly 28 Jan 19:00 (hour 655) in both battles; size does not matter |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -157,3 +159,48 @@ the game applies.
 4. Unpause at speed 1. Screenshot the window and the tooltip again at about 14:00 and at about 2:00 (the clock is top
    right); note whether the map is dark around Niamey and whether a "night" line appears in the tooltip.
 5. Screenshot again each time the tactic names change (they should change every 12 hours).
+
+### O2h: experience during a long battle
+
+The defines give `UNIT_EXPERIENCE_PER_COMBAT_HOUR = 0.0001` and `UNIT_EXP_LEVELS = { 0.1, 0.3, 0.75, 0.9 }`: a
+green division would become "trained" (no −25%) after about 1000 hours (≈ 42 days) of battle. Every battle where our
+model is badly off lasts longer than that. Adding experience gain to the model fixes the medium battles but not
+all (`docs/CANON.md`); this scenario shows what the game actually does.
+
+1. Same setup as O2g (oracle playset, new 1936 game, played as ENG, `disable_weather`, paused).
+2. Run `combat_analyzer ENG FRA CF_ORACLE_INF2_A CF_ORACLE_INF2_B 1 70` (a live battle of two-battalion divisions;
+   in O2d it lasted about 64 days).
+3. Click the battle icon. Hover over each side's attack value: screenshot the tooltip (it shows "experience −25%").
+   Also hover over (or select) each division and screenshot its experience (the bar or percentage in the division
+   panel), if shown.
+4. Unpause at speed 3–5. Every ~10 in-game days, screenshot the same two tooltips and the date. The most important
+   moments: when the experience line of a side changes or disappears (note the date and time), and whether both sides
+   change at the same moment.
+5. If the battle ends earlier, note the date and who won.
+
+What we learn: whether experience grows in battle at all, how fast (≈ 42 days would match the define), whether both
+sides grow alike or the weaker/smaller side grows faster, and whether losses take experience away.
+
+Result of the first run (2026-11-29, screenshots of the attack tooltips): 1 Jan 12:00 and 11 Jan 1:00 both sides
+"experience −25%"; 21 Jan 1:00 both still −25%; 31 Jan 24:00 no experience line on either side (the attacker's
+attack exactly 12.0 × 1.05 tactic = 12.6, so "trained" is 0). Both sides became trained between 481 and 732 hours of
+battle. At 11 Jan France had assigned a commander (de Lattre de Tassigny, "commander skill +13.75%") to the defender.
+
+Second run (2026-11-29): the line disappeared from both sides at the same moment, between 18:00 and 20:00 on
+28 January (654–656 hours of battle). Step 2 of O2h2 below is therefore done.
+
+Result of O2h2 step 3 (2026-11-29): INF6 attacking INF2, the line disappeared from both sides at exactly 19:00 on
+28 January (hour 655). The French AI assigned a commander almost at once (not tracked).
+
+### O2h2: the exact moment, equal and unequal divisions
+
+1. Same setup as O2h. Run `combat_analyzer ENG FRA CF_ORACLE_INF2_A CF_ORACLE_INF2_B 1 70`.
+2. Speed 3–5 until **20 January**, then pause. From there on, step **one day at a time** (or speed 1–2) and hover
+   over both attack values once a day, until the experience line has gone from both sides. Note for each side the
+   first date (and hour, if you catch it) without the line. If the two sides lose it on different days, that matters.
+3. New game, same setup. Run `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF2_B 1 80` (six battalions attack
+   two; O2e: about 70 days). Speed 3–5 until **10 January**, then check both sides once a day (or every two days)
+   until both have lost the line, or until **20 February** — whichever comes first. Note the first date for each side.
+
+What we learn: the exact gain per hour (from the hour of the change), and whether a small division fighting a large
+one gains faster, slower or the same.

@@ -151,6 +151,82 @@ fn variants() -> Vec<(String, Guesses, bool)> {
             }
         }
     }
+    // Experience gained in battle (`UNIT_EXPERIENCE_PER_COMBAT_HOUR`, `UNIT_EXP_LEVELS`): both sides start green and
+    // become trained after about 1000 hours; optionally strength lost takes experience with it. Defense not scaled
+    // (scaling it was always worse above).
+    for (mode, lost, by_enemy) in [
+        ("xp gain", false, false),
+        ("xp gain, lost with strength", true, false),
+        ("xp gain x enemy/own strength", false, true),
+    ] {
+        for attacks in [Scaling::Steps, Scaling::Linear, Scaling::Product] {
+            for answer in [Scaling::Steps, Scaling::Linear, Scaling::Product] {
+                for breakthrough in [Scaling::None, Scaling::Linear, Scaling::Product] {
+                    let name = format!(
+                        "{mode} | attacks {} | defender attacks {} | breakthrough {} | defense -",
+                        scaling_name(attacks),
+                        scaling_name(answer),
+                        scaling_name(breakthrough),
+                    );
+                    let g = Guesses {
+                        attacks_scale: attacks,
+                        defender_attacks_scale: answer,
+                        breakthrough_scale: breakthrough,
+                        defense_scale: Scaling::None,
+                        experience_gain: true,
+                        experience_lost_with_strength: lost,
+                        experience_by_enemy_strength: by_enemy,
+                        ..observed.clone()
+                    };
+                    out.push((name, g, true));
+                }
+            }
+        }
+    }
+    // Measured experience rate (oracles O2h and O2h2: both sides trained at hour 655, INF2–INF2 and INF6–INF2 alike:
+    // 1.528 × `UNIT_EXPERIENCE_PER_COMBAT_HOUR`), every scaling of attacks and breakthrough, defense not scaled.
+    for attacks in [Scaling::Steps, Scaling::Linear, Scaling::Product] {
+        for answer in [Scaling::Steps, Scaling::Linear, Scaling::Product] {
+            for breakthrough in [Scaling::None, Scaling::Linear, Scaling::Product] {
+                let name = format!(
+                    "xp measured x1.528 | attacks {} | defender attacks {} | breakthrough {} | defense -",
+                    scaling_name(attacks),
+                    scaling_name(answer),
+                    scaling_name(breakthrough),
+                );
+                let g = Guesses {
+                    attacks_scale: attacks,
+                    defender_attacks_scale: answer,
+                    breakthrough_scale: breakthrough,
+                    defense_scale: Scaling::None,
+                    experience_gain: true,
+                    experience_rate: fixed("1.528"),
+                    ..observed.clone()
+                };
+                out.push((name, g, true));
+            }
+        }
+    }
+    // Faster experience (oracle O2h, first run: trained between 481 and 732 hours): the best scaling only.
+    for rate in ["1.4", "1.5", "1.7", "2"] {
+        for by_enemy in [false, true] {
+            let name = format!(
+                "xp rate x{rate}{} | attacks me | defender attacks e | breakthrough me | defense -",
+                if by_enemy { " x enemy/own strength" } else { "" }
+            );
+            let g = Guesses {
+                attacks_scale: Scaling::Product,
+                defender_attacks_scale: Scaling::Linear,
+                breakthrough_scale: Scaling::Product,
+                defense_scale: Scaling::None,
+                experience_gain: true,
+                experience_by_enemy_strength: by_enemy,
+                experience_rate: fixed(rate),
+                ..observed.clone()
+            };
+            out.push((name, g, true));
+        }
+    }
     out
 }
 
@@ -188,7 +264,9 @@ fn rule_variants_against_all_eight_battles() {
         "relative error ours/original - 1, per battle: duration (INF1: attacker org) | the loser's opponent's org"
     );
     let mut scored = Vec::new();
-    for (name, guesses, with_tactics) in variants() {
+    // `VARIANTS=<text>` runs only the variants whose name contains the text.
+    let only = std::env::var("VARIANTS").unwrap_or_default();
+    for (name, guesses, with_tactics) in variants().into_iter().filter(|v| v.0.contains(only.as_str())) {
         let mut score = 0.0;
         let mut cells = Vec::new();
         for o in &ORIGINAL {
