@@ -1,0 +1,27 @@
+# ClauseFree oracle scenario O2i: CF_ORACLE_INF6_A with start_experience_factor = 0.2 (expected "trained": the
+# first level of UNIT_EXP_LEVELS is 0.1, the next 0.3), in province 1891 (Sokoto, owner ENG).
+# Same template, place and conditions as CF_ORACLE_INF6_A/B (see the comment there). Fought against a green INF6 it
+# shows whether a division's experience changes the damage its attacks deal.
+
+division_template = {
+	name = "CF Oracle INF6T"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+		infantry = { x = 0 y = 2 }
+		infantry = { x = 1 y = 0 }
+		infantry = { x = 1 y = 1 }
+		infantry = { x = 1 y = 2 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF Oracle INF6T A"
+		location = 1891
+		division_template = "CF Oracle INF6T"
+		start_experience_factor = 0.2
+		start_equipment_factor = 1
+	}
+}

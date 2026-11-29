@@ -118,6 +118,8 @@ fn scaling_name(s: Scaling) -> &'static str {
         Scaling::Linear => "e",
         Scaling::Steps => "e10",
         Scaling::Product => "me",
+        Scaling::Initial => "e0",
+        Scaling::StrengthSteps => "m10",
     }
 }
 
@@ -207,6 +209,43 @@ fn variants() -> Vec<(String, Guesses, bool)> {
             }
         }
     }
+    // The wiki's text taken literally ("Land battle", read again 2026-11-29): attacks, defense and breakthrough come
+    // from the stats the division entered the battle with and do not change during it; only the damage per hit
+    // falls with strength, in steps of 10%. Then each part varied on its own.
+    let strict = Guesses {
+        attacks_scale: Scaling::Initial,
+        defender_attacks_scale: Scaling::Initial,
+        breakthrough_scale: Scaling::Initial,
+        defense_scale: Scaling::Initial,
+        damage_scale: Scaling::StrengthSteps,
+        ..observed.clone()
+    };
+    let xp = |g: &Guesses| Guesses { experience_gain: true, experience_rate: fixed("1.528"), ..g.clone() };
+    for damage in [Scaling::StrengthSteps, Scaling::Product, Scaling::Linear, Scaling::None] {
+        for defense in [Scaling::Initial, Scaling::None] {
+            let g = Guesses { damage_scale: damage, defense_scale: defense, ..strict.clone() };
+            let name = format!("strict | damage {} | defense {}", scaling_name(damage), scaling_name(defense));
+            out.push((format!("{name} | xp -25%"), g.clone(), true));
+            out.push((format!("{name} | xp measured"), xp(&g), true));
+        }
+    }
+    // Where gained experience acts: each subset of (attacker's attacks, attacker's breakthrough, defender's attacks,
+    // defender's defense), with the best scaling so far.
+    for mask in 0u32..16 {
+        let applies = [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0];
+        let label: String = ["A", "B", "D", "F"].iter().zip(applies).map(|(l, on)| if on { *l } else { "." }).collect();
+        let g = Guesses {
+            attacks_scale: Scaling::Product,
+            defender_attacks_scale: Scaling::Linear,
+            breakthrough_scale: Scaling::Product,
+            defense_scale: Scaling::None,
+            experience_gain: true,
+            experience_rate: fixed("1.528"),
+            experience_applies: applies,
+            ..observed.clone()
+        };
+        out.push((format!("xp applies {label} | attacks me | defender attacks e | breakthrough me"), g, true));
+    }
     // Faster experience (oracle O2h, first run: trained between 481 and 732 hours): the best scaling only.
     for rate in ["1.4", "1.5", "1.7", "2"] {
         for by_enemy in [false, true] {
@@ -277,6 +316,7 @@ fn rule_variants_against_all_eight_battles() {
                 defender_equipment: fixed(o.defender.1),
                 attacker_tactics: if with_tactics { attacker_tactics.clone() } else { Vec::new() },
                 defender_tactics: if with_tactics { defender_tactics.clone() } else { Vec::new() },
+                ..Setup::default()
             };
             let capped = o.name == "1-1";
             let cap = if capped { INF1_CUT } else { MAX_HOURS };

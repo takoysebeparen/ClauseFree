@@ -891,3 +891,29 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     +15%, 1-1 +21% −24%, 6-2 −17% −18%, 2-6 −1% −6%, 6H-6 +1% 0%, 6-6H −18% −14%. The equal battles now agree in
     duration; what is left is the unequal ones (a strong attacker beats a weak defender too fast, and the weak
     defender deals too little) and the capped 1-1 (where the 84-day cap is itself a guess).
+- Unequal battles (2026-11-29, no new game data; `crates/sim/tests/land_combat_variants.rs`, variants "strict" and
+  "xp applies"). With the measured experience rate, the best model gives the strong attacker against the weak
+  defender (6-2, 6-6H) a battle 17–18% too short. Per hour, the weak defender's damage agrees (6-2: ours 0.0096
+  organisation per hour, original 0.0098); what is too high is the **attacker's** damage, and only after both sides
+  become trained at hour 655 (before it, 6-2 gave −2% without experience gain). The equal battles show the same
+  after hour 655: the attacker deals too much (3-3 +9%, 2-2 +15% organisation lost by the defender).
+  - **The wiki taken literally is refuted.** "Land battle" (read again 2026-11-29) says that damage to HP "does not
+    change the other stats of the unit before the combat is finished" and that the damage output is scaled by
+    strength in steps of 10% (its example applies the 90% to the damage per hit). As variants: attacks, defense and
+    breakthrough fixed at the starting equipment share (`Scaling::Initial`) and the damage per hit times strength
+    in tenths (`Scaling::StrengthSteps`), with or without experience gain: score 1.55–1.82, against 0.248 for the
+    best model (equal battles 12–57% too long).
+  - **Where experience acts** (16 variants: each subset of the attacker's attacks A, its breakthrough B, the
+    defender's attacks D, its defense F; the scaling as before, experience rate 1.528). Best, score 0.1655:
+    experience changes **B and D but not A** (F makes no difference, every attack in these battles is blocked
+    anyway): 6-6 +1% +1%, 3-3 −3% −2%, 2-2 −3% +2%, 1-1 +22% −32%, 6-2 −2% −4%, 2-6 −1% −6%, 6H-6 +1% 0%, 6-6H 0%
+    +8%. All four (the previous model) score 0.2475; without A the unequal battles agree to within a few per cent.
+    Only the capped 1-1 stays far off, where the 84-day cap is itself a guess.
+  - **This contradicts an observation and is not adopted.** O2h showed the attacker's attack value rise when the
+    "experience −25%" line went away. Either the shown value is not what decides the number of hits, or something
+    else offsets it (for example the defender's experience protecting it, which would act the same way while both
+    sides train together). In every battle so far both sides were green and trained at the same hour, so the data
+    cannot separate these. Oracle O2i (trained INF6 against green INF6, both ways, `oracle/README.md`) does:
+    predictions in `crates/sim/tests/land_combat_o2i.rs` (trained attacker: the defender loses ≈ 34.8 organisation
+    if experience raises the attacker's attacks, ≈ 24.7 if not). `Guesses::experience_applies` defaults to all
+    four; `Setup` now takes each side's starting experience.

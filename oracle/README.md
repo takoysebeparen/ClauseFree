@@ -37,6 +37,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2g | The battle screen of `combat_analyzer`: night, tactics | **done**: experience −25%, tactics add and multiply attack; no night shown |
 | O2h | Does a division gain experience during a long battle, and when does "experience −25%" go away? | **first run 2026-11-29**: yes, both sides between 481 h and 732 h; exact hour open (O2h2) |
 | O2h2 | The exact hour each side becomes trained, for equal (INF2–INF2) and unequal (INF6–INF2) divisions | **done**: both sides at exactly 28 Jan 19:00 (hour 655) in both battles; size does not matter |
+| O2i | Does a division's experience raise the damage of its attacks (trained INF6 against green INF6, both ways)? | to run |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -204,3 +205,32 @@ Result of O2h2 step 3 (2026-11-29): INF6 attacking INF2, the line disappeared fr
 
 What we learn: the exact gain per hour (from the hour of the change), and whether a small division fighting a large
 one gains faster, slower or the same.
+
+### O2i: experience on one side only
+
+After O2h the model gains experience as the game showed (both sides "trained" at hour 655). It then fits the equal
+battles but not the unequal ones (a strong attacker beats a weak defender about 17% too fast). The model fits seven of
+the eight battles to within a few per cent only if experience does **not** raise the attacker's attacks, although the
+tooltip in O2h showed the attacker's attack value rise (`docs/CANON.md`). In every battle so far both sides were
+green and trained at the same hour, so the two cannot be told apart. `CF_ORACLE_INF6T_A/B` are INF6 with
+`start_experience_factor = 0.2`.
+
+1. Same setup as O2 (oracle playset, new 1936 game, paused, `disable_weather`).
+2. First check what 0.2 means: run `combat_analyzer ENG FRA CF_ORACLE_INF6T_A CF_ORACLE_INF6_B 1 30`, click the
+   battle icon and screenshot both attack tooltips. Expected: no experience line on the INF6T side ("trained"),
+   "experience −25%" on the other. If the INF6T side shows something else (for example +25%), note it; the runs below
+   are still useful.
+3. New game, same setup. Run, one at a time:
+   - `combat_analyzer ENG FRA CF_ORACLE_INF6T_A CF_ORACLE_INF6_B 1000` (trained attacker, green defender)
+   - `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6T_B 1000` (green attacker, trained defender)
+4. Screenshot the console after each.
+
+Our predictions (1000 runs each, defender organisation lost is the deciding number):
+
+| Battle | If experience raises the attacker's attacks | If it does not |
+|---|---|---|
+| INF6T attacks INF6 | ≈ 795 h, defender loses ≈ 34.8 organisation | ≈ 778 h, defender loses ≈ 24.7 |
+| INF6 attacks INF6T | ≈ 443 h, defender loses ≈ 14.0 | ≈ 443 h, defender loses ≈ 14.0 |
+
+The second battle checks the other half: if the trained defender loses clearly less than 14.0, the defender's
+experience protects it in a way the model lacks (another way to get the same fit).

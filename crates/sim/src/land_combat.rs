@@ -84,6 +84,13 @@ pub enum Scaling {
     Steps,
     /// Times `m × e`.
     Product,
+    /// Times the equipment share the division started the battle with, fixed for the whole battle (wiki, "Land
+    /// battle": "damage done to a unit's HP does not change the other stats of the unit before the combat is
+    /// finished").
+    Initial,
+    /// Times `m` (strength, not equipment) rounded down to tenths, 1 only at full strength (wiki, "Land battle": "for
+    /// strength less than 100% but greater or equal to 90%, the damage output is scaled by 90%").
+    StrengthSteps,
 }
 
 /// How the hourly numbers of attacks and defenses are made whole.
@@ -136,6 +143,10 @@ pub struct Guesses {
     /// With `experience_gain`: factor on `experience_per_hour` (oracle O2h: an INF2–INF2 battle lost the green
     /// penalty between 481 and 732 hours, faster than the define alone gives).
     pub experience_rate: Fixed,
+    /// With `experience_gain`: which values experience changes, as (attacker's attacks, attacker's breakthrough,
+    /// defender's attacks, defender's defense); a value left out keeps `experience` for the whole battle, whatever
+    /// the division's experience. A variant for locating where experience acts.
+    pub experience_applies: [bool; 4],
     /// Factor on the damage of the attacker's hits (for example the average of combat tactics).
     pub attacker_damage: Fixed,
     /// Factor on the damage of the defender's hits.
@@ -167,6 +178,7 @@ impl Default for Guesses {
             experience_lost_with_strength: false,
             experience_by_enemy_strength: false,
             experience_rate: Fixed::ONE,
+            experience_applies: [true; 4],
             attacker_damage: Fixed::ONE,
             defender_damage: Fixed::ONE,
         }
@@ -223,6 +235,10 @@ pub struct Setup {
     /// Tactics each side may pick; an empty list means no tactic.
     pub attacker_tactics: Vec<TacticChoice>,
     pub defender_tactics: Vec<TacticChoice>,
+    /// Experience each division starts with (0..=1, `start_experience_factor` of an order of battle). At 0 the
+    /// factor is [`Guesses::experience`] until experience is gained.
+    pub attacker_experience: Fixed,
+    pub defender_experience: Fixed,
 }
 
 impl Default for Setup {
@@ -232,6 +248,8 @@ impl Default for Setup {
             defender_equipment: Fixed::ONE,
             attacker_tactics: Vec::new(),
             defender_tactics: Vec::new(),
+            attacker_experience: Fixed::ZERO,
+            defender_experience: Fixed::ZERO,
         }
     }
 }
@@ -383,18 +401,30 @@ struct Side<'a> {
     strength: Fixed,
     /// Share of the full equipment the division has (0..=1).
     equipment: Fixed,
+    /// Share of the full equipment the division started the battle with.
+    start_equipment: Fixed,
     organisation: Fixed,
     /// Hours of battle counted towards experience, when [`Guesses::experience_gain`] is on. Kept as hours, not as
     /// experience, because one hour's gain (`0.0001 × 1.528`) is finer than `Fixed` resolves.
     experience_hours: Fixed,
+    /// Experience the division entered the battle with (0..=1, `start_experience_factor` of an order of battle).
+    start_experience: Fixed,
 }
 
 impl Side<'_> {
-    /// The factor experience gives this division's attacks and defenses.
-    fn experience_factor(&self, rules: &CombatRules, guesses: &Guesses) -> Fixed {
+    /// The factor experience gives this division's attacks and defenses. `applies` tells whether experience counts
+    /// for the value in question at all ([`Guesses::experience_applies`]); where it does not, the value keeps
+    /// [`Guesses::experience`] for the whole battle.
+    fn experience_factor(&self, rules: &CombatRules, guesses: &Guesses, applies: bool) -> Fixed {
         if guesses.experience_gain {
-            let experience = self.experience_hours * rules.experience_per_hour * guesses.experience_rate;
+            if !applies {
+                return guesses.experience;
+            }
+            let experience =
+                self.start_experience + self.experience_hours * rules.experience_per_hour * guesses.experience_rate;
             rules.experience_factor(experience)
+        } else if self.start_experience > Fixed::ZERO {
+            rules.experience_factor(self.start_experience)
         } else {
             guesses.experience
         }
@@ -416,6 +446,11 @@ impl Side<'_> {
                 Fixed::from_int(tenths).checked_div(Fixed::from_int(10)).unwrap_or(Fixed::ZERO)
             }
             Scaling::Product => self.share() * e,
+            Scaling::Initial => self.start_equipment,
+            Scaling::StrengthSteps => {
+                let tenths = (self.share() * Fixed::from_int(10)).trunc().clamp(0, 10);
+                Fixed::from_int(tenths).checked_div(Fixed::from_int(10)).unwrap_or(Fixed::ZERO)
+            }
         }
     }
 
@@ -455,6 +490,10 @@ struct Volley {
     defense_scale: Scaling,
     damage: Fixed,
     night: bool,
+    /// Whether gained experience changes the shooter's attacks and the target's defenses
+    /// ([`Guesses::experience_applies`]).
+    shooter_experience: bool,
+    target_experience: bool,
 }
 
 fn fire(
@@ -471,14 +510,15 @@ fn fire(
     let mut attack = s.soft_attack * (Fixed::ONE - t.hardness) + s.hard_attack * t.hardness;
     attack = attack
         * shooter.factor(volley.attack_scale)
-        * shooter.experience_factor(rules, guesses)
+        * shooter.experience_factor(rules, guesses, volley.shooter_experience)
         * volley.tactic.max(Fixed::ZERO);
     if volley.night {
         attack = attack * (Fixed::ONE + rules.night_penalty);
     }
     let damage = volley.damage;
-    let defense =
-        volley.target_defense * target.factor(volley.defense_scale) * target.experience_factor(rules, guesses);
+    let defense = volley.target_defense
+        * target.factor(volley.defense_scale)
+        * target.experience_factor(rules, guesses, volley.target_experience);
     let attack = attack.checked_div(ten).unwrap_or(Fixed::ZERO);
     let defense = defense.checked_div(ten).unwrap_or(Fixed::ZERO);
 
@@ -554,15 +594,19 @@ pub fn battle_with(
         stats: attacker,
         strength: attacker.hp,
         equipment: start_a,
+        start_equipment: start_a,
         organisation: attacker.organisation,
         experience_hours: Fixed::ZERO,
+        start_experience: setup.attacker_experience.clamp(Fixed::ZERO, Fixed::ONE),
     };
     let mut d = Side {
         stats: defender,
         strength: defender.hp,
         equipment: start_d,
+        start_equipment: start_d,
         organisation: defender.organisation,
         experience_hours: Fixed::ZERO,
+        start_experience: setup.defender_experience.clamp(Fixed::ZERO, Fixed::ONE),
     };
     let mut hours = 0;
     let mut winner = Winner::None;
@@ -589,6 +633,8 @@ pub fn battle_with(
             defense_scale: guesses.defense_scale,
             damage: guesses.attacker_damage,
             night,
+            shooter_experience: guesses.experience_applies[0],
+            target_experience: guesses.experience_applies[3],
         };
         let answer = Volley {
             attack_scale: guesses.defender_attacks_scale,
@@ -597,6 +643,8 @@ pub fn battle_with(
             defense_scale: guesses.breakthrough_scale,
             damage: guesses.defender_damage,
             night,
+            shooter_experience: guesses.experience_applies[2],
+            target_experience: guesses.experience_applies[1],
         };
         let (org_to_d, str_to_d) = fire(&a, &d, &attack, rules, guesses, rng);
         let (org_to_a, str_to_a) = fire(&d, &a, &answer, rules, guesses, rng);
@@ -693,14 +741,22 @@ mod tests {
             stats: &stats,
             strength: stats.hp,
             equipment: f("0.5"),
+            start_equipment: f("0.5"),
             organisation: Fixed::ZERO,
             experience_hours: Fixed::ZERO,
+            start_experience: Fixed::ZERO,
         };
+        assert_eq!(side.factor(Scaling::StrengthSteps), Fixed::ONE);
         side.lose_strength(Fixed::from_int(2), &Guesses::default());
         assert_eq!(side.share(), f("0.8"));
         assert_eq!(side.equipment, f("0.4"));
         assert_eq!(side.factor(Scaling::Product), f("0.32"));
+        // Fixed at the start of the battle, and strength (not equipment) in tenths.
+        assert_eq!(side.factor(Scaling::Initial), f("0.5"));
+        assert_eq!(side.factor(Scaling::StrengthSteps), f("0.8"));
         assert_eq!(side.factor(Scaling::Steps), f("0.4"));
+        side.lose_strength(f("0.1"), &Guesses::default());
+        assert_eq!(side.factor(Scaling::StrengthSteps), f("0.7"));
     }
 
     #[test]
@@ -729,6 +785,28 @@ mod tests {
             xp += r.experience_per_hour;
         }
         assert_eq!(r.experience_factor(xp), Fixed::ONE, "{xp}");
+    }
+
+    #[test]
+    fn starting_experience_and_where_it_applies() {
+        let r = rules();
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        let stats = DivisionStats { hp: Fixed::from_int(10), ..Default::default() };
+        let side = Side {
+            stats: &stats,
+            strength: stats.hp,
+            equipment: Fixed::ONE,
+            start_equipment: Fixed::ONE,
+            organisation: Fixed::ZERO,
+            experience_hours: Fixed::ZERO,
+            start_experience: f("0.2"),
+        };
+        let green = Guesses { experience: f("0.75"), ..Guesses::default() };
+        // Without gain the starting experience decides; with gain a value it does not apply to stays green.
+        assert_eq!(side.experience_factor(&r, &green, true), Fixed::ONE);
+        let gain = Guesses { experience_gain: true, ..green };
+        assert_eq!(side.experience_factor(&r, &gain, true), Fixed::ONE);
+        assert_eq!(side.experience_factor(&r, &gain, false), f("0.75"));
     }
 
     #[test]
