@@ -760,3 +760,84 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     target's strength"; a battle with one side at reduced starting strength (`start_equipment_factor = 0.5`) shows
     directly how strength changes output and damage taken; and the battle screen at a known hour shows whether
     night and which tactics apply in `combat_analyzer`.
+- Oracle O2e, O2f (2026-11-22 setup, run 2026-11-29; vanilla plus the oracle mod, played as ENG, `disable_weather`,
+  1000 runs each). `INF6H` is INF6 with `start_equipment_factor = 0.5`. "org/h" is the organisation damage a side
+  **takes** per hour of battle (mean damage / mean duration):
+
+  | Attacker vs defender | Winner | Duration | Attacker org / mp / eq lost | Defender org / mp / eq lost |
+  |---|---|---|---|---|
+  | INF6 vs INF2 | attacker 1000 | 70 d 9 h = 1689 h | 16.48644 / 313 / 31.372 | 59.09035 / 1124 / 112.428 |
+  | INF2 vs INF6 | defender 1000 | 19 d 21 h = 477 h | 59.11315 / 1126 / 112.641 | 3.46763 / 65 / 6.569 |
+  | INF6H vs INF6 | defender 1000 | 21 d 19 h = 523 h | 59.11238 / 1123 / 56.161 | 8.21033 / 156 / 15.623 |
+  | INF6 vs INF6H | attacker 998, defender 2 | 77 d 4 h = 1852 h | 48.70331 / 927 / 92.742 | 59.07077 / 1124 / 56.248 |
+
+  Organisation damage per hour, taken by attacker | defender: INF6–INF6 0.0893 | 0.0314; INF3–INF3 0.0510 | 0.0132;
+  INF2–INF2 0.0387 | 0.0071; INF1–INF1 0.0199 | 0.0038; INF6–INF2 0.0098 | 0.0350; INF2–INF6 0.1239 | 0.0073;
+  INF6H–INF6 0.1130 | 0.0157; INF6–INF6H 0.0263 | 0.0319. Read from these (verified unless marked):
+  - **Manpower lost = 19.0 × organisation lost**, for both sides in all eight battles (18.7–19.05; INF1's attacker
+    18.5), whatever the sizes and the starting equipment. The wiki's dice give exactly this: mean strength per hit
+    1.5 × 0.06 × `EQUIPMENT_COMBAT_LOSS_FACTOR` 0.7 × 40 manpower per HP, over mean organisation per hit
+    2.5 × 0.053, = 19.02. So every hit deals both, in the documented ratio, and organisation damage is **not**
+    divided by the target's number of battalions.
+  - **Equipment lost = manpower lost × 0.1** at full equipment and **× 0.05** at half (INF6H): equipment loss
+    follows the share of equipment the division has.
+  - **Damage taken does not depend on the target's size or strength when every attack is blocked:** the INF6
+    attacker (soft attack about 31 against the defender's defense of 99 or 33) deals 0.0314 to INF6, 0.0350 to
+    INF2, 0.0319 to INF6H; the INF2 attacker deals 0.0071 to INF2 and 0.0073 to INF6. This **rules out** the
+    variants "damage per hit / target strength" (M, N, O, P of the sweep).
+  - **The shooter's output follows its strength about linearly:** INF6H attacking deals 0.0157, half of INF6's
+    0.0314.
+  - **A weaker target takes more from the defender**, through its breakthrough: the INF6 defender deals 0.0893 to
+    INF6, 0.1130 to INF6H, 0.1239 to INF2. Hypothesis: the target's defense and breakthrough also scale with
+    strength (half breakthrough lets more of the defender's attacks through).
+  - Still unexplained: the attacker's output against a fully blocked target, compared with the wiki's
+    "attack / 10 attacks per hour, 10% hit when blocked" and the tactics observed in O2g, is 0.82 (INF6), 0.69
+    (INF3), 0.56 (INF2) and 0.59 (INF1) of the prediction; it falls with size. Not tested yet as a variant.
+- Oracle O2g (2026-11-29): `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6_B 1 30` puts a live battle on the
+  Sokoto/Niamey border (started 1936.1.1 12:00). The battle window and its tooltips showed:
+  - Soft attack of each side as "base 36.0, changed by X% because: experience −25.00%, damage from the tactic +N%".
+    Experience and tactics **multiply**: 36 × 0.75 × 1.15 = 31.05 (shown 31.0, X = 86.25%), 36 × 0.75 × 1.05 = 28.35
+    (28.3, 78.75%), 36 × 0.75 = 27.0 (75.00%), 36 × 0.75 × 0.80 = 21.6 (60.00%). **Verified**: oracle divisions with
+    `start_experience_factor = 0` are green, −25% on attack (and on the shown defense 99 = 132 × 0.75 and
+    breakthrough 13).
+  - Tactics, from the localisation (`localisation/russian`): at 12:00 and 14:00 the attacker had
+    `tactic_planned_attack` (`attacker = 0.15`; marked `active = no` in `common/combat_tactics.txt`, so ENG must
+    have it from a technology or doctrine) and the defender `tactic_basic_defend` (`defender = 0.05`). At 2:00 of
+    the next day the attacker had `tactic_shock` (`defender = -0.25`) and the defender `tactic_basic_defend`: the
+    defender's attack showed −20% = −0.25 + 0.05. **Verified**: the modifiers of both sides' tactics that apply to
+    one side **add**, and the sum multiplies the attack value itself (not the damage per hit). The pick changed
+    between 14:00 and 2:00 (every 12 hours, `TACTIC_SWAP_FREQUENCEY`; exact hour unmeasured).
+  - **Night:** at 2:00 the map was dark around Niamey, but no night line appeared in either attack tooltip and the
+    attack values had no night factor (27.0 and 21.6 are fully explained above). **Observation:** the documented
+    night penalty (`BASE_NIGHT_ATTACK_PENALTY = -0.5`) is not shown in the attack value; together with the sweep
+    (any night makes every size worse) the working assumption becomes **no night penalty for these divisions**.
+    Guess until a battle tooltip ever shows one (it may apply only to a stat these divisions lack).
+  - The window showed combat width 70 and "12" on each side (meaning not identified).
+- Model after O2e–O2g (2026-11-29, `crates/sim/tests/land_combat_variants.rs`, 1000 runs per battle, all eight
+  battles). `sim::land_combat` now takes a starting equipment share per side (`Setup`, strength damage removes
+  equipment in proportion, as O2f showed), picks tactics by weight every `TACTIC_SWAP_FREQUENCEY` hours from lists
+  the caller gives (here, from the triggers and the `grand_battleplan` doctrine of ENG and FRA: attacker
+  `tactic_basic_attack`, `tactic_shock`, `tactic_planned_attack`; defender `tactic_basic_defend`; counters not
+  modelled), applies tactics and experience to the attack value as O2g showed, and lets the attacker's attacks, the
+  defender's attacks, the breakthrough and the defense each follow strength in its own way: not at all, equipment
+  share `e`, `e` in tenths (the wiki's rule), or manpower share × equipment share `m·e`. 55 variants (experience
+  −25%, observed tactics, no night) against the wiki's rules (score 1.72, sum of squared relative errors):
+
+  | Variant | Score | 6-6 | 3-3 | 2-2 | 1-1 | 6-2 | 2-6 | 6H-6 | 6-6H |
+  |---|---|---|---|---|---|---|---|---|---|
+  | attacks `m·e`, defender attacks `e`, breakthrough `m·e`, defense not scaled | 0.196 | +2% +2% | +11% +8% | +14% +13% | −1% −25% | −2% −18% | −1% −6% | +1% 0% | −2% −21% |
+  | attacks `e` in tenths (wiki), the rest as above | 0.325 | +2% +6% | +11% +23% | +15% +38% | −3% −3% | +4% −12% | −1% +15% | +1% −3% | −3% −21% |
+  | attacks `m·e`, breakthrough `e` | 0.327 | +7% +7% | +21% +17% | +23% +20% | −5% −24% | −2% −18% | +1% −4% | +3% +2% | −3% −23% |
+
+  (per battle: duration, or attacker organisation for the capped INF1; then the organisation loss of the side that
+  did not break). **No variant agrees within tolerance**; the best is far closer than the wiki's rules. Read from the
+  sweep:
+  - Scaling the defender's **defense** with strength is always worse (6-2: the small defender then collapses in
+    1127 h against the original's 1689 h): **guess, strongly supported:** defense does not follow strength.
+  - The attacker's **breakthrough** following strength (`m·e` or `e`) is needed for the half-equipment attacker
+    (6H-6) and helps every battle.
+  - The best fit wants the attacker's output to fall as `m·e` (about strength squared in battle; exactly half at half
+    equipment, as O2f showed) but the defender's only as `e`. That asymmetry has no documented reason and is
+    probably standing in for a rule we do not have; the remaining errors are the medium sizes lasting too long
+    (3-3 +11%, 2-2 +14%) and the weak or small defender dealing too little (6-2 −18%, 6-6H −21%, 1-1 −25%).
+  - Defaults of `Guesses` stay the wiki's rules until a variant agrees.

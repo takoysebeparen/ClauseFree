@@ -5,6 +5,9 @@
 //!
 //! - fires `random_round(attack / 10)` attacks, where attack = soft × (1 − target hardness) + hard × target hardness,
 //!   scaled by its own strength in steps of 10% (90–99% strength fires 90%), and by the night penalty at night;
+//!   experience and the combat tactics of both sides multiply the attack value (oracle O2g: the battle window shows
+//!   "experience −25%" and "damage from the tactic +N%", the tactics' modifiers for one side added, the sum and the
+//!   experience factor multiplied);
 //! - the target has `random_round(value / 10)` defenses: defense for the defender, breakthrough for the attacker;
 //! - each attack uses up one defense if any is left; it hits with chance `1 − BASE_CHANCE_TO_AVOID_HIT / 100` while
 //!   the target had a defense left, `1 − CHANCE_TO_AVOID_HIT_AT_NO_DEF / 100` otherwise;
@@ -16,8 +19,13 @@
 //! module therefore takes as explicit [`Guesses`]: which hours are night, when a side stops fighting, and that both
 //! sides fire at the same time (damage applied after both have fired).
 //!
-//! Not modelled yet: terrain, rivers, forts, entrenchment, tactics and phases, several divisions, width, reserves,
-//! experience, leaders, planning, supply, air, combat width penalties.
+//! A division may start with part of its equipment ([`Setup`]); strength damage removes manpower, and equipment in
+//! proportion to what the division still has (oracle O2f: equipment lost = manpower lost × 0.05 at half equipment).
+//! Tactics are picked by weight every `TACTIC_SWAP_FREQUENCEY` hours from the lists in [`Setup`]; which tactics a
+//! side may pick depends on triggers and doctrines (script layer, M5), so the caller gives the lists.
+//!
+//! Not modelled yet: terrain, rivers, forts, entrenchment, counter tactics and phases, several divisions, width,
+//! reserves, leaders, planning, supply, air, combat width penalties.
 
 use std::fmt;
 
@@ -54,17 +62,22 @@ pub struct CombatRules {
     pub night_penalty: Fixed,
     /// `COMBAT_MINIMUM_TIME` in hours.
     pub minimum_hours: u32,
+    /// `TACTIC_SWAP_FREQUENCEY`: hours between tactic picks.
+    pub tactic_swap_hours: u32,
 }
 
-/// How a value follows the current share of strength `s` (current HP / maximum HP).
+/// How a value follows the division's state: its share of equipment `e` and of manpower `m` (both 0..=1; for a
+/// division that started with all its equipment `e = m` = current strength / maximum strength).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scaling {
     /// Does not depend on strength.
     None,
-    /// Times `s`.
+    /// Times `e`.
     Linear,
-    /// Times `s` rounded down to tenths (the wiki's rule for damage output).
+    /// Times `e` rounded down to tenths (the wiki's rule for damage output).
     Steps,
+    /// Times `m × e`.
+    Product,
 }
 
 /// How the hourly numbers of attacks and defenses are made whole.
@@ -89,10 +102,14 @@ pub struct Guesses {
     /// A side stops fighting when its organisation is at or below this value (or its strength is zero).
     pub stop_at_org: Fixed,
     pub counting: Counting,
-    /// How the shooter's number of attacks follows its strength.
+    /// How the attacker's number of attacks follows its strength.
     pub attacks_scale: Scaling,
-    /// How the target's number of defenses follows its strength.
-    pub defenses_scale: Scaling,
+    /// How the defender's number of attacks follows its strength.
+    pub defender_attacks_scale: Scaling,
+    /// How the attacker's breakthrough (its defenses against the defender's attacks) follows its strength.
+    pub breakthrough_scale: Scaling,
+    /// How the defender's defense follows its strength.
+    pub defense_scale: Scaling,
     /// How the damage of one hit follows the shooter's strength.
     pub damage_scale: Scaling,
     /// Whether the damage of one hit is divided by the target's share of strength.
@@ -120,7 +137,9 @@ impl Default for Guesses {
             stop_at_org: Fixed::ZERO,
             counting: Counting::RandomRound,
             attacks_scale: Scaling::Steps,
-            defenses_scale: Scaling::None,
+            defender_attacks_scale: Scaling::Steps,
+            breakthrough_scale: Scaling::None,
+            defense_scale: Scaling::None,
             damage_scale: Scaling::None,
             damage_taken_inverse: false,
             experience: Fixed::ONE,
@@ -148,6 +167,65 @@ impl Guesses {
         }
         self
     }
+}
+
+/// A combat tactic one side may pick: its weight and its modifiers of the attacker's and the defender's attack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TacticChoice {
+    pub weight: Fixed,
+    pub attacker: Fixed,
+    pub defender: Fixed,
+}
+
+impl TacticChoice {
+    /// From a tactic of `common/combat_tactics.txt`: `base = { factor }` (its conditional modifiers are not
+    /// evaluated), `attacker`, `defender` (missing numbers are 0). `None` without a positive weight.
+    pub fn from_tactic(tactic: &data::combat_tactics::CombatTactic) -> Option<TacticChoice> {
+        let weight = tactic.base_factor.filter(|w| *w > Fixed::ZERO)?;
+        Some(TacticChoice {
+            weight,
+            attacker: tactic.number("attacker").unwrap_or(Fixed::ZERO),
+            defender: tactic.number("defender").unwrap_or(Fixed::ZERO),
+        })
+    }
+}
+
+/// What a battle starts from, beyond the two divisions' stats.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setup {
+    /// Share of its equipment each division starts with (`start_equipment_factor` of an order of battle).
+    pub attacker_equipment: Fixed,
+    pub defender_equipment: Fixed,
+    /// Tactics each side may pick; an empty list means no tactic.
+    pub attacker_tactics: Vec<TacticChoice>,
+    pub defender_tactics: Vec<TacticChoice>,
+}
+
+impl Default for Setup {
+    fn default() -> Setup {
+        Setup {
+            attacker_equipment: Fixed::ONE,
+            defender_equipment: Fixed::ONE,
+            attacker_tactics: Vec::new(),
+            defender_tactics: Vec::new(),
+        }
+    }
+}
+
+/// Picks one of `choices` with probability proportional to its weight.
+fn pick_tactic(choices: &[TacticChoice], rng: &mut Rng) -> Option<TacticChoice> {
+    let mut left: Fixed = choices.iter().map(|c| c.weight).fold(Fixed::ZERO, |a, b| a + b);
+    for choice in choices {
+        if left <= Fixed::ZERO {
+            break;
+        }
+        let p = choice.weight.checked_div(left).unwrap_or(Fixed::ONE);
+        if rng.chance(p) {
+            return Some(*choice);
+        }
+        left -= choice.weight;
+    }
+    choices.last().copied()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,6 +277,7 @@ impl CombatRules {
             return Err(CombatError::BadPiercingTable);
         }
         let minimum = number("COMBAT_MINIMUM_TIME")?;
+        let swap = number("TACTIC_SWAP_FREQUENCEY")?;
         Ok(CombatRules {
             str_dice: dice("LAND_COMBAT_STR_DICE_SIZE")?,
             org_dice: dice("LAND_COMBAT_ORG_DICE_SIZE")?,
@@ -213,6 +292,10 @@ impl CombatRules {
             night_penalty: number("BASE_NIGHT_ATTACK_PENALTY")?,
             minimum_hours: u32::try_from(minimum.trunc().max(0))
                 .map_err(|_| CombatError::MissingDefine(format!("{SECTION}.COMBAT_MINIMUM_TIME")))?,
+            tactic_swap_hours: u32::try_from(swap.trunc())
+                .ok()
+                .filter(|h| *h > 0)
+                .ok_or_else(|| CombatError::MissingDefine(format!("{SECTION}.TACTIC_SWAP_FREQUENCEY")))?,
         })
     }
 
@@ -235,8 +318,10 @@ impl CombatRules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Losses {
     pub organisation: Fixed,
-    /// Strength (HP) lost.
+    /// Strength (HP) lost; manpower lost is proportional to it.
     pub strength: Fixed,
+    /// Share of the full equipment lost (0..=1).
+    pub equipment: Fixed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,25 +345,37 @@ pub struct BattleResult {
 struct Side<'a> {
     stats: &'a DivisionStats,
     strength: Fixed,
+    /// Share of the full equipment the division has (0..=1).
+    equipment: Fixed,
     organisation: Fixed,
 }
 
 impl Side<'_> {
-    /// Own strength as a share of the maximum (0..=1).
+    /// Own strength (manpower) as a share of the maximum (0..=1).
     fn share(&self) -> Fixed {
         self.strength.checked_div(self.stats.hp).unwrap_or(Fixed::ZERO).clamp(Fixed::ZERO, Fixed::ONE)
     }
 
-    /// The factor `scaling` gives at the current strength.
+    /// The factor `scaling` gives in the current state.
     fn factor(&self, scaling: Scaling) -> Fixed {
+        let e = self.equipment.clamp(Fixed::ZERO, Fixed::ONE);
         match scaling {
             Scaling::None => Fixed::ONE,
-            Scaling::Linear => self.share(),
+            Scaling::Linear => e,
             Scaling::Steps => {
-                let tenths = (self.share() * Fixed::from_int(10)).trunc().clamp(0, 10);
+                let tenths = (e * Fixed::from_int(10)).trunc().clamp(0, 10);
                 Fixed::from_int(tenths).checked_div(Fixed::from_int(10)).unwrap_or(Fixed::ZERO)
             }
+            Scaling::Product => self.share() * e,
         }
+    }
+
+    /// Takes `strength` damage: manpower falls by it, equipment by the same share of what is left.
+    fn lose_strength(&mut self, strength: Fixed) {
+        let before = self.strength;
+        self.strength = (self.strength - strength).max(Fixed::ZERO);
+        let kept = self.strength.checked_div(before).unwrap_or(Fixed::ZERO);
+        self.equipment = (self.equipment * kept).max(Fixed::ZERO);
     }
 
     fn stopped(&self, guesses: &Guesses) -> bool {
@@ -298,12 +395,20 @@ pub fn random_round(x: Fixed, rng: &mut Rng) -> u32 {
 
 /// Damage one side deals to the other in one hour: (organisation, strength).
 #[allow(clippy::too_many_arguments)]
+/// How one side fires in one hour: its attack scaling and tactic factor, the target's defense value and scaling.
+struct Volley {
+    attack_scale: Scaling,
+    tactic: Fixed,
+    target_defense: Fixed,
+    defense_scale: Scaling,
+    damage: Fixed,
+    night: bool,
+}
+
 fn fire(
     shooter: &Side,
     target: &Side,
-    target_defense: Fixed,
-    damage: Fixed,
-    night: bool,
+    volley: &Volley,
     rules: &CombatRules,
     guesses: &Guesses,
     rng: &mut Rng,
@@ -312,11 +417,12 @@ fn fire(
     let t = target.stats;
     let ten = Fixed::from_int(10);
     let mut attack = s.soft_attack * (Fixed::ONE - t.hardness) + s.hard_attack * t.hardness;
-    attack = attack * shooter.factor(guesses.attacks_scale) * guesses.experience;
-    if night {
+    attack = attack * shooter.factor(volley.attack_scale) * guesses.experience * volley.tactic.max(Fixed::ZERO);
+    if volley.night {
         attack = attack * (Fixed::ONE + rules.night_penalty);
     }
-    let defense = target_defense * target.factor(guesses.defenses_scale) * guesses.experience;
+    let damage = volley.damage;
+    let defense = volley.target_defense * target.factor(volley.defense_scale) * guesses.experience;
     let attack = attack.checked_div(ten).unwrap_or(Fixed::ZERO);
     let defense = defense.checked_div(ten).unwrap_or(Fixed::ZERO);
 
@@ -363,7 +469,8 @@ fn fire(
     (org, strength)
 }
 
-/// Fights `attacker` against `defender`, both starting at full strength and organisation, for at most `max_hours`.
+/// Fights `attacker` against `defender`, both starting at full strength, equipment and organisation, without
+/// tactics, for at most `max_hours`.
 pub fn battle(
     attacker: &DivisionStats,
     defender: &DivisionStats,
@@ -372,23 +479,65 @@ pub fn battle(
     max_hours: u32,
     rng: &mut Rng,
 ) -> BattleResult {
-    let mut a = Side { stats: attacker, strength: attacker.hp, organisation: attacker.organisation };
-    let mut d = Side { stats: defender, strength: defender.hp, organisation: defender.organisation };
+    battle_with(attacker, defender, &Setup::default(), rules, guesses, max_hours, rng)
+}
+
+/// Fights `attacker` against `defender` from `setup` (starting equipment, tactics), for at most `max_hours`.
+pub fn battle_with(
+    attacker: &DivisionStats,
+    defender: &DivisionStats,
+    setup: &Setup,
+    rules: &CombatRules,
+    guesses: &Guesses,
+    max_hours: u32,
+    rng: &mut Rng,
+) -> BattleResult {
+    let start_a = setup.attacker_equipment.clamp(Fixed::ZERO, Fixed::ONE);
+    let start_d = setup.defender_equipment.clamp(Fixed::ZERO, Fixed::ONE);
+    let mut a =
+        Side { stats: attacker, strength: attacker.hp, equipment: start_a, organisation: attacker.organisation };
+    let mut d =
+        Side { stats: defender, strength: defender.hp, equipment: start_d, organisation: defender.organisation };
     let mut hours = 0;
     let mut winner = Winner::None;
+    let (mut tactic_a, mut tactic_d) = (None, None);
     while hours < max_hours {
         let hour_of_day = (guesses.first_hour.saturating_sub(1) + hours) % 24;
         let night = guesses.night.get(hour_of_day as usize).copied().unwrap_or(false);
+        // Guess: the first pick at the first hour, then every `tactic_swap_hours` (O2g: unchanged 2 h after the
+        // start, changed 14 h after).
+        if hours % rules.tactic_swap_hours.max(1) == 0 {
+            tactic_a = pick_tactic(&setup.attacker_tactics, rng);
+            tactic_d = pick_tactic(&setup.defender_tactics, rng);
+        }
+        let sum = |f: fn(&TacticChoice) -> Fixed| {
+            Fixed::ONE + tactic_a.as_ref().map_or(Fixed::ZERO, f) + tactic_d.as_ref().map_or(Fixed::ZERO, f)
+        };
         hours += 1;
 
         // Both sides fire on the state at the start of the hour; damage lands afterwards.
-        let (org_to_d, str_to_d) = fire(&a, &d, defender.defense, guesses.attacker_damage, night, rules, guesses, rng);
-        let (org_to_a, str_to_a) =
-            fire(&d, &a, attacker.breakthrough, guesses.defender_damage, night, rules, guesses, rng);
+        let attack = Volley {
+            attack_scale: guesses.attacks_scale,
+            tactic: sum(|t| t.attacker),
+            target_defense: defender.defense,
+            defense_scale: guesses.defense_scale,
+            damage: guesses.attacker_damage,
+            night,
+        };
+        let answer = Volley {
+            attack_scale: guesses.defender_attacks_scale,
+            tactic: sum(|t| t.defender),
+            target_defense: attacker.breakthrough,
+            defense_scale: guesses.breakthrough_scale,
+            damage: guesses.defender_damage,
+            night,
+        };
+        let (org_to_d, str_to_d) = fire(&a, &d, &attack, rules, guesses, rng);
+        let (org_to_a, str_to_a) = fire(&d, &a, &answer, rules, guesses, rng);
         a.organisation = (a.organisation - org_to_a).max(Fixed::ZERO);
-        a.strength = (a.strength - str_to_a).max(Fixed::ZERO);
+        a.lose_strength(str_to_a);
         d.organisation = (d.organisation - org_to_d).max(Fixed::ZERO);
-        d.strength = (d.strength - str_to_d).max(Fixed::ZERO);
+        d.lose_strength(str_to_d);
 
         if hours < rules.minimum_hours {
             continue;
@@ -403,12 +552,12 @@ pub fn battle(
             break;
         }
     }
-    BattleResult {
-        hours,
-        winner,
-        attacker: Losses { organisation: attacker.organisation - a.organisation, strength: attacker.hp - a.strength },
-        defender: Losses { organisation: defender.organisation - d.organisation, strength: defender.hp - d.strength },
-    }
+    let lost = |stats: &DivisionStats, side: &Side, start: Fixed| Losses {
+        organisation: stats.organisation - side.organisation,
+        strength: stats.hp - side.strength,
+        equipment: (start - side.equipment).max(Fixed::ZERO),
+    };
+    BattleResult { hours, winner, attacker: lost(attacker, &a, start_a), defender: lost(defender, &d, start_d) }
 }
 
 #[cfg(test)]
@@ -430,6 +579,7 @@ mod tests {
             piercing: vec![(f("1"), f("1")), (f("0.75"), f("0.8")), (f("0.5"), f("0.65")), (f("0"), f("0.5"))],
             night_penalty: f("-0.5"),
             minimum_hours: 4,
+            tactic_swap_hours: 12,
         }
     }
 
@@ -441,6 +591,31 @@ mod tests {
         let x = Fixed::parse("2.25").unwrap_or(Fixed::ZERO);
         let total: u32 = (0..10_000).map(|_| random_round(x, &mut rng)).sum();
         assert!((22_000..23_000).contains(&total), "{total}");
+    }
+
+    #[test]
+    fn tactics_are_picked_by_weight() {
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        let choices = [
+            TacticChoice { weight: f("1"), attacker: f("0.1"), defender: Fixed::ZERO },
+            TacticChoice { weight: f("3"), attacker: f("0.2"), defender: Fixed::ZERO },
+        ];
+        let mut rng = Rng::new(7, 7);
+        let second = (0..10_000).filter(|_| pick_tactic(&choices, &mut rng).map(|c| c.weight) == Some(f("3"))).count();
+        assert!((7_300..7_700).contains(&second), "{second}");
+        assert_eq!(pick_tactic(&[], &mut rng), None);
+    }
+
+    #[test]
+    fn equipment_falls_with_manpower() {
+        let stats = DivisionStats { hp: Fixed::from_int(10), ..Default::default() };
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        let mut side = Side { stats: &stats, strength: stats.hp, equipment: f("0.5"), organisation: Fixed::ZERO };
+        side.lose_strength(Fixed::from_int(2));
+        assert_eq!(side.share(), f("0.8"));
+        assert_eq!(side.equipment, f("0.4"));
+        assert_eq!(side.factor(Scaling::Product), f("0.32"));
+        assert_eq!(side.factor(Scaling::Steps), f("0.4"));
     }
 
     #[test]
