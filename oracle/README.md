@@ -32,6 +32,9 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2b | How much the 100-run means vary between batches | **done** (`docs/CANON.md`: one battle varies by about 21 h) |
 | O2c | Losses after a fixed number of days (damage rate, night) | **does not work**: with a day limit nothing is printed |
 | O2d | The same battle with divisions of 1, 2, 3 and 6 battalions | **done** (`docs/CANON.md`); INF1 hints at an 84-day limit |
+| O2e | Divisions of different sizes (INF6 against INF2, both ways) | **done** (`docs/CANON.md`): damage taken does not depend on the target's size |
+| O2f | One side at half equipment (`start_equipment_factor = 0.5`) | **done**: output about linear in strength; equipment loss follows equipment share |
+| O2g | The battle screen of `combat_analyzer`: night, tactics | **done**: experience −25%, tactics add and multiply attack; no night shown |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -117,3 +120,40 @@ prints our prediction for each.
 
 What we learn: duration and losses as a function of size. Each hypothesis (no night, night of some length,
 random or ordinary rounding, stopping before zero organisation) predicts a different curve.
+
+### O2e: different sizes
+
+Sweeping variants against O2d (`docs/CANON.md`) showed the original's attacker output grows faster than strength and
+its damage taken shrinks with the target's size. A battle between **different** sizes tells whose size matters: the
+firing side's or the target's.
+
+1. Same setup as O2 (oracle playset, new 1936 game, paused, `disable_weather`).
+2. Run, one at a time:
+   - `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF2_B 1000` (big attacks small)
+   - `combat_analyzer ENG FRA CF_ORACLE_INF2_A CF_ORACLE_INF6_B 1000` (small attacks big)
+3. Screenshot the console after each.
+
+### O2f: half equipment
+
+`CF_ORACLE_INF6H_A/B` are INF6 with `start_equipment_factor = 0.5`: same battalions, half the strength.
+
+1. Same setup as O2.
+2. Run, one at a time:
+   - `combat_analyzer ENG FRA CF_ORACLE_INF6H_A CF_ORACLE_INF6_B 1000` (weak attacker)
+   - `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6H_B 1000` (weak defender)
+3. Screenshot the console after each.
+
+What we learn: with the battalion count fixed, how strength alone changes the damage a division deals and takes.
+
+### O2g: the battle screen
+
+O2c showed that with a day limit `combat_analyzer` puts a real battle on the map near Niamey. Its screen shows what
+the game applies.
+
+1. Same setup as O2, game paused, speed 1.
+2. Run `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6_B 1 30`.
+3. Click the battle icon on the Sokoto/Niamey border; screenshot the battle window with the tactic names of both sides
+   and the phase. Hover over each side's attack value and screenshot the tooltip (the list of modifiers).
+4. Unpause at speed 1. Screenshot the window and the tooltip again at about 14:00 and at about 2:00 (the clock is top
+   right); note whether the map is dark around Niamey and whether a "night" line appears in the tooltip.
+5. Screenshot again each time the tactic names change (they should change every 12 hours).
