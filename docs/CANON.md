@@ -962,3 +962,29 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - The capped 1-1 is off in a third way (the attacker deals 25–30% too little in every variant): its attacker loses
     74% of its strength, so `m·e` scaling of its attacks probably falls too fast there; `e` would fit it but not the
     medium sizes. Open.
+- **Oracle O2j (2026-12-01), verified** (`oracle/README.md`; vanilla plus the oracle mod, ENG attacking, 1000 runs).
+  Live INF6T–INF6 battle: the trained attacker's **breakthrough tooltip shows 18.0**, "changed by 100.00%", no other
+  line (attack 37.8 = 36 × 1.05 with the Attack tactic); the green defender's attack 28.3 = 36 × 0.75 × 1.05 and
+  defense 99.0 = 132 × 0.75. Both sides' experience lines changed at **exactly 19:00 on 28 January** (hour 655): the
+  attacker (0.2) to "experience +25%" (regular), the defender lost "−25%" (trained), as the model gains them.
+
+  | Battle | Winner | Duration | Attacker org / mp / eq lost | Defender org / mp / eq lost |
+  |---|---|---|---|---|
+  | INF6 attacks INF2R (`start_experience_factor = 0.3`) | attacker 1000 | 76 d 1 h = 1825 h | 36.69217 / 697 / 69.763 | 59.07865 / 1124 / 112.447 |
+  | INF6R (0.3) attacks INF6 | attacker 827, defender 173 | 46 d 10 h = 1114 h | 54.80895 / 1041 / 104.156 | 58.69801 / 1115 / 111.599 |
+
+  Read from it (mp lost is again 19.0 × org lost):
+  - **Experience gained in the battle does not raise the attacker's damage** (verified as far as these rules go): the
+    regular INF2R defender cannot change level, so neither "the defender's gained experience protects it" nor "it
+    raises the attacker's attacks" applies to it, and both predicted ≈ 1488 h; the original took 1825 h, the
+    prediction of "it does not" was ≈ 1780 h (−3%). The attacker's starting experience does raise them (O2i). Why the
+    tooltip shows the gained level on the attack value (O2h) and the hits do not follow it is not known.
+  - **The trained attacker's missing resistance is not in its breakthrough** as shown: 18.0, as modelled.
+  - **Experienced divisions are stronger in the original than the shown ±25% per level gives**, both ways, and no
+    rule tried fits: a regular or trained **attacker takes less** than the model gives (6T-6 −14% duration; 6R-6: the
+    original's attacker wins 83% of the battles, ours about 6% and dies after 1008 h), and a regular **defender deals
+    more** (6-2R: the attacker loses 36.7 organisation, ours 29.5, −20%). Tried without success (mean-field copy of the
+    model, all twelve battles): experience on the number of attacks, on the defenses or on the damage per hit, as a
+    ratio of the two sides' levels, on the damage taken, as an extra power of the level factor on damage dealt or
+    taken, from the starting or the gained level. The best model stays `.BDF` with breakthrough `e`, score 0.2386 on
+    twelve battles (`land_combat_variants.rs`); defaults unchanged. **Open.**

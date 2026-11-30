@@ -1,9 +1,10 @@
-//! Rule variants of one-on-one land combat against all ten `combat_analyzer` battles measured so far (needs
+//! Rule variants of one-on-one land combat against all twelve `combat_analyzer` battles measured so far (needs
 //! `HOI4_DIR`).
 //!
 //! The battles: the same infantry division of 6, 3, 2 and 1 battalions on both sides (oracle O2b, O2d), INF6 against
 //! INF2 both ways (O2e), INF6 against INF6 at half equipment both ways (O2f), and INF6 trained
-//! (`start_experience_factor = 0.2`) against green INF6 both ways (O2i). Each variant is run 1000 times on
+//! (`start_experience_factor = 0.2`) against green INF6 both ways (O2i), INF6 against a "regular" INF2 and a "regular"
+//! INF6 against INF6 (O2j). Each variant is run 1000 times on
 //! each battle and compared with the original's 1000-run means (`docs/CANON.md`, "Land combat resolution"). The test
 //! only prints; which variant agrees is recorded in CANON. It is slow in a debug build, so it is ignored by default:
 //!
@@ -36,7 +37,7 @@ struct Original {
     defender_org: f64,
 }
 
-const ORIGINAL: [Original; 10] = [
+const ORIGINAL: [Original; 12] = [
     Original {
         name: "6-6",
         attacker: (6, "1"),
@@ -126,6 +127,24 @@ const ORIGINAL: [Original; 10] = [
         hours: 451.0,
         attacker_org: 59.122,
         defender_org: 14.169,
+    },
+    Original {
+        name: "6-2R",
+        attacker: (6, "1"),
+        defender: (2, "1"),
+        experience: ("0", "0.3"),
+        hours: 1825.0,
+        attacker_org: 36.692,
+        defender_org: 59.079,
+    },
+    Original {
+        name: "6R-6",
+        attacker: (6, "1"),
+        defender: (6, "1"),
+        experience: ("0.3", "0"),
+        hours: 1114.0,
+        attacker_org: 54.809,
+        defender_org: 58.698,
     },
 ];
 

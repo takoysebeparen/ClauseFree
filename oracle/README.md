@@ -43,7 +43,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2h | Does a division gain experience during a long battle, and when does "experience −25%" go away? | **first run 2026-11-29**: yes, both sides between 481 h and 732 h; exact hour open (O2h2) |
 | O2h2 | The exact hour each side becomes trained, for equal (INF2–INF2) and unequal (INF6–INF2) divisions | **done**: both sides at exactly 28 Jan 19:00 (hour 655) in both battles; size does not matter |
 | O2i | Does a division's experience raise the damage of its attacks (trained INF6 against green INF6, both ways)? | **done 2026-11-30**: yes; trained attacker 988 h, defender loses 41.19 (both predictions refuted); trained defender 451 h, 14.17 (as predicted) |
-| O2j | Does experience gained in battle raise the attacker's damage? Does the trained attacker's extra resistance grow with its level? | **open**: OOBs `CF_ORACLE_INF2R_B`, `CF_ORACLE_INF6R_A` ready |
+| O2j | Does experience gained in battle raise the attacker's damage? Does the trained attacker's extra resistance grow with its level? | **done 2026-12-01**: gained experience does not raise the attacker's damage; breakthrough tooltip normal (18.0); experienced sides stronger than the model |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -276,3 +276,10 @@ Our predictions (1000 runs each, `crates/sim/tests/land_combat_o2j.rs`):
 The first battle decides (1): its defender starts regular and stays regular, so nothing protects it when the attacker
 becomes trained at hour 655. The second shows (2) at a higher level: the model with no extra factor dies too soon
 again if (2) is about experience; by how much tells whether the factor grows with the level.
+
+Result (2026-12-01): the trained INF6T attacker's breakthrough tooltip shows 18.0, "changed by 100.00%" with no other
+line; its attack 37.8 = 36 × 1.05 (Attack tactic); the green defender's attack 28.3 = 36 × 0.75 × 1.05 and defense
+99.0 = 132 × 0.75. At exactly 19:00 on 28 January both lines changed: the attacker to "experience +25%", the defender's
+"−25%" went away. INF6 attacks INF2R: attacker won 1000, 76 d 1 h = 1825 h, attacker org 36.69217 / mp 697 / eq
+69.763, defender 59.07865 / 1124 / 112.447. INF6R attacks INF6: attacker won 827, defender 173, 46 d 10 h = 1114 h,
+attacker 54.80895 / 1041 / 104.156, defender 58.69801 / 1115 / 111.599. Details in `docs/CANON.md`.
