@@ -143,9 +143,10 @@ pub struct Guesses {
     /// With `experience_gain`: factor on `experience_per_hour` (oracle O2h: an INF2–INF2 battle lost the green
     /// penalty between 481 and 732 hours, faster than the define alone gives).
     pub experience_rate: Fixed,
-    /// With `experience_gain`: which values experience changes, as (attacker's attacks, attacker's breakthrough,
-    /// defender's attacks, defender's defense); a value left out keeps `experience` for the whole battle, whatever
-    /// the division's experience. A variant for locating where experience acts.
+    /// With `experience_gain`: which values experience gained in the battle changes, as (attacker's attacks,
+    /// attacker's breakthrough, defender's attacks, defender's defense); a value left out follows only the experience
+    /// the division started the battle with (`experience` if it started green). A variant for locating where
+    /// experience acts.
     pub experience_applies: [bool; 4],
     /// Factor on the damage of the attacker's hits (for example the average of combat tactics).
     pub attacker_damage: Fixed,
@@ -412,14 +413,11 @@ struct Side<'a> {
 }
 
 impl Side<'_> {
-    /// The factor experience gives this division's attacks and defenses. `applies` tells whether experience counts
-    /// for the value in question at all ([`Guesses::experience_applies`]); where it does not, the value keeps
-    /// [`Guesses::experience`] for the whole battle.
+    /// The factor experience gives this division's attacks and defenses. `applies` tells whether experience gained in
+    /// this battle counts for the value in question ([`Guesses::experience_applies`]); where it does not, the value
+    /// follows the experience the division started with for the whole battle.
     fn experience_factor(&self, rules: &CombatRules, guesses: &Guesses, applies: bool) -> Fixed {
-        if guesses.experience_gain {
-            if !applies {
-                return guesses.experience;
-            }
+        if guesses.experience_gain && applies {
             let experience =
                 self.start_experience + self.experience_hours * rules.experience_per_hour * guesses.experience_rate;
             rules.experience_factor(experience)
@@ -802,11 +800,15 @@ mod tests {
             start_experience: f("0.2"),
         };
         let green = Guesses { experience: f("0.75"), ..Guesses::default() };
-        // Without gain the starting experience decides; with gain a value it does not apply to stays green.
+        // Without gain the starting experience decides; with gain a value it does not apply to keeps the starting
+        // experience, whatever is gained in the battle.
         assert_eq!(side.experience_factor(&r, &green, true), Fixed::ONE);
-        let gain = Guesses { experience_gain: true, ..green };
-        assert_eq!(side.experience_factor(&r, &gain, true), Fixed::ONE);
-        assert_eq!(side.experience_factor(&r, &gain, false), f("0.75"));
+        let gain = Guesses { experience_gain: true, ..green.clone() };
+        let after_battle = Side { experience_hours: Fixed::from_int(1000), ..side };
+        assert_eq!(after_battle.experience_factor(&r, &gain, true), f("1.25"));
+        assert_eq!(after_battle.experience_factor(&r, &gain, false), Fixed::ONE);
+        let green_side = Side { start_experience: Fixed::ZERO, ..after_battle };
+        assert_eq!(green_side.experience_factor(&r, &gain, false), f("0.75"));
     }
 
     #[test]

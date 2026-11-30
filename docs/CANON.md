@@ -938,3 +938,27 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     −2%) agrees. The trained attacker does not: ours 795 h and 34.8 (−20%, −15%); it dies too soon, i.e. the green
     defender's damage to a trained attacker is too high in our model (ours 0.0755 per hour, original 0.0598). Still
     open, with the unequal 6-2 and 6-6H (−17%) and the capped 1-1. Defaults unchanged.
+- **Where the remaining error comes from** (2026-11-30, no new game data; a mean-field copy of the model in Python,
+  checked against the Rust sweep to about 1%, then `land_combat_variants.rs`, `VARIANTS="xp applies"`). Per hour, the
+  green defender of 6T-6 deals the trained attacker 0.0755 organisation in our model and 0.0598 in the original. The
+  attacker's own damage agrees (ours 0.0427 per hour against 0.0417), so the error is only in what the trained
+  attacker **takes**. A naive count (defender attacks 36 × 0.75 × tactics / 10 ≈ 2.6, attacker's defenses 18 / 10 =
+  1.8, 10% and 40% hit chances) already gives about 0.067 per hour before the defender becomes trained at hour 655,
+  so the excess is not caused by the strength scaling or by the defender's gained experience.
+  - `experience_applies` now means: a value left out follows the experience the division **started** with, not
+    "green" (unit test `starting_experience_and_where_it_applies`). With this meaning, experience gained in the
+    battle not raising the attacker's attacks (`.BDF`) and the attacker's breakthrough following its equipment share
+    `e` (not `m·e`) score **0.1825**, the best so far: 6-6 +5% +5%, 3-3 +5% +5%, 2-2 +6% +9%, 1-1 +17% −30%, **6-2 −2%
+    −4%**, 2-6 +1% −4%, 6H-6 +3% +2%, **6-6H 0% −2%**, **6T-6 −14% −13%**, 6-6T +1% +1%. So the unequal battles' error
+    (−17%) is the attacker's damage rising when it becomes trained at hour 655; the starting experience of O2i does
+    raise it. **Hypothesis**, not adopted (defaults unchanged): the O2h tooltip showed the gained level on the attack
+    value, and "the defender's gained experience protects it" fits the same ten battles equally well.
+  - The 6T-6 error has a **different cause**: the trained attacker needs about 0.8 × the damage it takes, or about
+    1.25 × its breakthrough (as if it were one level higher for its defenses only). No source or define gives either;
+    interpolating experience between levels (as the wiki says air units do) for breakthrough helps 6T-6 (−3%) but
+    makes the equal battles 10–13% too long. Experience as a ratio of the two sides' levels, or reducing damage taken,
+    is worse overall. **Open**; oracle O2j (`oracle/README.md`) reads the trained attacker's breakthrough tooltip and
+    separates the two rules of the point above.
+  - The capped 1-1 is off in a third way (the attacker deals 25–30% too little in every variant): its attacker loses
+    74% of its strength, so `m·e` scaling of its attacks probably falls too fast there; `e` would fit it but not the
+    medium sizes. Open.

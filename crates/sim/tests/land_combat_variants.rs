@@ -258,22 +258,30 @@ fn variants() -> Vec<(String, Guesses, bool)> {
             out.push((format!("{name} | xp measured"), xp(&g), true));
         }
     }
-    // Where gained experience acts: each subset of (attacker's attacks, attacker's breakthrough, defender's attacks,
-    // defender's defense), with the best scaling so far.
-    for mask in 0u32..16 {
-        let applies = [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0];
-        let label: String = ["A", "B", "D", "F"].iter().zip(applies).map(|(l, on)| if on { *l } else { "." }).collect();
-        let g = Guesses {
-            attacks_scale: Scaling::Product,
-            defender_attacks_scale: Scaling::Linear,
-            breakthrough_scale: Scaling::Product,
-            defense_scale: Scaling::None,
-            experience_gain: true,
-            experience_rate: fixed("1.528"),
-            experience_applies: applies,
-            ..observed.clone()
-        };
-        out.push((format!("xp applies {label} | attacks me | defender attacks e | breakthrough me"), g, true));
+    // Where experience gained in the battle acts: each subset of (attacker's attacks, attacker's breakthrough,
+    // defender's attacks, defender's defense); a value left out follows the starting experience only. With the best
+    // scaling so far, and with the breakthrough following the equipment share alone.
+    for breakthrough in [Scaling::Product, Scaling::Linear] {
+        for mask in 0u32..16 {
+            let applies = [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0];
+            let label: String =
+                ["A", "B", "D", "F"].iter().zip(applies).map(|(l, on)| if on { *l } else { "." }).collect();
+            let g = Guesses {
+                attacks_scale: Scaling::Product,
+                defender_attacks_scale: Scaling::Linear,
+                breakthrough_scale: breakthrough,
+                defense_scale: Scaling::None,
+                experience_gain: true,
+                experience_rate: fixed("1.528"),
+                experience_applies: applies,
+                ..observed.clone()
+            };
+            let name = format!(
+                "xp applies {label} | attacks me | defender attacks e | breakthrough {}",
+                scaling_name(breakthrough)
+            );
+            out.push((name, g, true));
+        }
     }
     // Faster experience (oracle O2h, first run: trained between 481 and 732 hours): the best scaling only.
     for rate in ["1.4", "1.5", "1.7", "2"] {

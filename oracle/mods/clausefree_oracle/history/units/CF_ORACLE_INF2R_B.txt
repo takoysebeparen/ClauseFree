@@ -1,0 +1,24 @@
+# ClauseFree oracle scenario O2j: CF_ORACLE_INF2_B with start_experience_factor = 0.3 (expected "regular", +25%: the
+# second level of UNIT_EXP_LEVELS is 0.3, the next 0.75), in province 2056 (Niamey, owner FRA).
+# Same template, place and conditions as CF_ORACLE_INF2_A/B (see the comment there). Attacked by a green INF6, it does
+# not change level during the battle while the attacker becomes "trained": it shows whether experience gained in a
+# battle raises the attacker's damage.
+
+division_template = {
+	name = "CF Oracle INF2R"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF Oracle INF2R B"
+		location = 2056
+		division_template = "CF Oracle INF2R"
+		start_experience_factor = 0.3
+		start_equipment_factor = 1
+	}
+}

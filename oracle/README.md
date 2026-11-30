@@ -43,6 +43,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2h | Does a division gain experience during a long battle, and when does "experience −25%" go away? | **first run 2026-11-29**: yes, both sides between 481 h and 732 h; exact hour open (O2h2) |
 | O2h2 | The exact hour each side becomes trained, for equal (INF2–INF2) and unequal (INF6–INF2) divisions | **done**: both sides at exactly 28 Jan 19:00 (hour 655) in both battles; size does not matter |
 | O2i | Does a division's experience raise the damage of its attacks (trained INF6 against green INF6, both ways)? | **done 2026-11-30**: yes; trained attacker 988 h, defender loses 41.19 (both predictions refuted); trained defender 451 h, 14.17 (as predicted) |
+| O2j | Does experience gained in battle raise the attacker's damage? Does the trained attacker's extra resistance grow with its level? | **open**: OOBs `CF_ORACLE_INF2R_B`, `CF_ORACLE_INF6R_A` ready |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -243,3 +244,35 @@ experience protects it in a way the model lacks (another way to get the same fit
 Result (2026-11-30): trained attacker 41 d 4 h, defender loses 41.18713 organisation (783 mp); trained defender
 18 d 19 h, defender loses 14.16892 (269 mp). The attacker's experience does raise its attacks; the trained attacker
 also takes much less damage than the model gives. Details in `docs/CANON.md`.
+
+### O2j: experience gained in battle, and the trained attacker's resistance
+
+After O2i two errors are left (`docs/CANON.md`, "Land combat resolution"). (1) The strong attacker against a weak
+defender (6-2, 6-6H) and the equal battles fit only if the experience a division **gains during the battle** does
+not raise the attacker's attacks, while its **starting** experience does (O2i). Another rule gives the same fit in
+every battle so far: the defender's gained experience protects it. (2) A trained attacker takes about 15% less damage
+from a green defender than any model gives. `CF_ORACLE_INF2R_B` (INF2) and `CF_ORACLE_INF6R_A` (INF6) start "regular"
+(`start_experience_factor = 0.3`); a regular division does not reach the next level (0.75) in these battles.
+
+1. Same setup as O2 (oracle playset, new 1936 game, paused, `disable_weather`).
+2. Run `combat_analyzer ENG FRA CF_ORACLE_INF6T_A CF_ORACLE_INF6_B 1 60` (the O2i battle, live). Click the battle icon
+   and screenshot, for **both** sides, the tooltips of the attack, the **breakthrough** (attacker) and the
+   **defense** (defender). Expected for the trained attacker: breakthrough 18.0 with no experience line. If it shows
+   more than 18.0, or a line that is not experience or a tactic, that is the missing factor. Then run at speed 3–5
+   until **28 January**, step hour by hour around 19:00 and note, for each side, when its experience line changes
+   (expected at 19:00: the attacker to "regular +25%", the defender loses "−25%").
+3. New game, same setup. Run, one at a time:
+   - `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF2R_B 1000` (green INF6 attacks regular INF2)
+   - `combat_analyzer ENG FRA CF_ORACLE_INF6R_A CF_ORACLE_INF6_B 1000` (regular INF6 attacks green INF6)
+4. Screenshot the console after each.
+
+Our predictions (1000 runs each, `crates/sim/tests/land_combat_o2j.rs`):
+
+| Battle | Gained experience raises the attacker's attacks (or protects the defender) | It does not (best fit) |
+|---|---|---|
+| INF6 attacks INF2R | ≈ 1488 h, attacker loses ≈ 26.5 organisation | ≈ 1780 h, attacker loses ≈ 29.5–30.0 |
+| INF6R attacks INF6 | ≈ 940 h, defender loses ≈ 50.4 | ≈ 940–1008 h, defender loses ≈ 50.4–53.7 |
+
+The first battle decides (1): its defender starts regular and stays regular, so nothing protects it when the attacker
+becomes trained at hour 655. The second shows (2) at a higher level: the model with no extra factor dies too soon
+again if (2) is about experience; by how much tells whether the factor grows with the level.

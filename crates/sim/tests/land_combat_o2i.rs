@@ -1,5 +1,7 @@
 //! Predictions for oracle O2i (`oracle/README.md`): INF6 against INF6 with experience on one side only, under the
-//! two experience rules the variant sweep cannot tell apart (needs `HOI4_DIR`; prints only):
+//! two experience rules the variant sweep cannot tell apart (needs `HOI4_DIR`; prints only). Since 2026-11-30 a value
+//! `experience_applies` leaves out follows the starting experience instead of staying green, so ".BD." no longer
+//! prints the 24.7 recorded as the O2i prediction (it was made under the old meaning):
 //!
 //! ```text
 //! cargo test -p sim --release --test land_combat_o2i -- --ignored --nocapture
