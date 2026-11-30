@@ -992,6 +992,38 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   green −25%, experience gained at 1.528 × the define and not raising the attacker's attacks, attacks `m·e`,
   defender attacks and breakthrough `e`). It is fitted, so it is not the default; terrain and the later factors are
   compared as changes against it.
+- **Open leads for land combat** (2026-12-01; a summary of the entries above, so the work can be resumed later
+  without rereading them all). Status: step 3 of the M4 plan is closed with a documented error; nothing below blocks
+  other milestones. Everything was measured on game 1.20.0.0, revision `8873ec77`; if the game changes, re-measure
+  before trusting the numbers.
+  - **Where the model stands:** `Guesses::best_fit()`, score 0.2386 on twelve battles
+    (`crates/sim/tests/land_combat_variants.rs`, `VARIANTS=<substring>` filters, release build, several minutes,
+    `HOI4_DIR` must be set explicitly). Equal-size battles agree in duration. Defaults of `Guesses` are still the
+    wiki's rules, not the fit.
+  - **Not explained (each is a separate cause):**
+    1. The capped 1-1 battle: the attacker deals 25–30% too little in every variant. `m·e` scaling of its attacks
+       probably falls too fast for it; `e` fits it but not the medium sizes. The 84-day cap is itself a guess.
+    2. A trained or regular **attacker takes less** than the model gives (6T-6 about −14% duration; 6R-6: the
+       original's attacker wins 83% of the battles, ours about 6%).
+    3. A regular **defender deals more** (6-2R: attacker loses 36.7 organisation, ours 29.5, −20%).
+    4. Why the experience gain is 1.528 × `UNIT_EXPERIENCE_PER_COMBAT_HOUR` (measured at hour 655, used as is).
+    5. Why the tooltip shows the gained experience level on the attack value (O2h) while the hits do not follow it
+       (O2j).
+  - **Refuted, do not retry as they stand:** the wiki's literal rules (stats fixed at battle start, damage per hit
+    times strength in tenths: score 1.55 and worse); `damage_taken_inverse` variants (damage taken does not depend on
+    the target's size when blocked, O2efg); night factor (worsens all variants; none shown in the tooltip);
+    "experience does not apply to the attacker's attacks" (`.BD.`, refuted by O2i); "the defender's gained
+    experience protects it" and "gained experience raises the attacker's attacks" (both refuted by O2j); experience
+    as a ratio of the two sides' levels, on the number of attacks, on defenses, on damage per hit, on damage taken,
+    as an extra power of the level factor, or interpolated between levels.
+  - **Ideas not tried yet** (guesses, not findings): a rule where a division's level of experience also changes how
+    much damage it receives, with a size-dependent term; the commander's skill bonus (the French AI assigns one almost
+    at once in live battles) being counted differently in the original's analyzer than in a live battle; reading more
+    tooltips at several moments of a battle to see which factor changes when the model and the original part ways.
+  - **How to continue:** pick one cause above, write a prediction first in a test under `crates/sim/tests/`, run the
+    matching scenario with `oracle/` (new OOBs go in `oracle/mods/clausefree_oracle`), then add the result here.
+    The Python mean-field copy of the model used in the analysis (it matched the Rust sweep to about 1%) was not
+    kept in the repository; rewrite it if a quick check is needed.
 
 ### Terrain and rivers in land combat
 - Status: wiki-only (rule); data verified; oracle O4 prepared, not run
