@@ -21,6 +21,11 @@ what to set up, what to run, and what to copy back. Each result is recorded in `
    launcher silently does not list the mod.
 3. Restart the launcher, then create a playset that contains only this mod.
 
+When a scenario adds new files, copy them **before** starting the game: the game lists mod files at startup and does
+not see files added while it runs. A missing OOB makes `combat_analyzer` answer "Failed to start combat, are the oob
+units not next to eachother?" or crash the game; `logs/error.log` then says `Could not open file:
+history/units/<name>.txt, error: not found` (observed 2026-11-30).
+
 The mod only **adds** files (orders of battle under `history/units/`); it changes nothing in the base game.
 
 ## Scenarios
@@ -37,7 +42,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2g | The battle screen of `combat_analyzer`: night, tactics | **done**: experience −25%, tactics add and multiply attack; no night shown |
 | O2h | Does a division gain experience during a long battle, and when does "experience −25%" go away? | **first run 2026-11-29**: yes, both sides between 481 h and 732 h; exact hour open (O2h2) |
 | O2h2 | The exact hour each side becomes trained, for equal (INF2–INF2) and unequal (INF6–INF2) divisions | **done**: both sides at exactly 28 Jan 19:00 (hour 655) in both battles; size does not matter |
-| O2i | Does a division's experience raise the damage of its attacks (trained INF6 against green INF6, both ways)? | to run |
+| O2i | Does a division's experience raise the damage of its attacks (trained INF6 against green INF6, both ways)? | **done 2026-11-30**: yes; trained attacker 988 h, defender loses 41.19 (both predictions refuted); trained defender 451 h, 14.17 (as predicted) |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -234,3 +239,7 @@ Our predictions (1000 runs each, defender organisation lost is the deciding numb
 
 The second battle checks the other half: if the trained defender loses clearly less than 14.0, the defender's
 experience protects it in a way the model lacks (another way to get the same fit).
+
+Result (2026-11-30): trained attacker 41 d 4 h, defender loses 41.18713 organisation (783 mp); trained defender
+18 d 19 h, defender loses 14.16892 (269 mp). The attacker's experience does raise its attacks; the trained attacker
+also takes much less damage than the model gives. Details in `docs/CANON.md`.

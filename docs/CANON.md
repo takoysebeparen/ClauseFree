@@ -917,3 +917,24 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     predictions in `crates/sim/tests/land_combat_o2i.rs` (trained attacker: the defender loses ≈ 34.8 organisation
     if experience raises the attacker's attacks, ≈ 24.7 if not). `Guesses::experience_applies` defaults to all
     four; `Setup` now takes each side's starting experience.
+  - **Oracle O2i (2026-11-30), verified:** `CF_ORACLE_INF6T_A/B` (INF6 with `start_experience_factor = 0.2`)
+    against green INF6, ENG attacking, 1000 runs each. In the live battle the trained INF6T attacker's soft attack
+    showed "base 36.0, changed by 100.00%" with no experience line (so 0.2 is "trained", factor 1.0, as
+    `UNIT_EXP_LEVELS` gives), the green defender's "36 × 60%: experience −25%, damage from defensive tactic −20%"
+    (21.6; the attacker had picked Shock, as in O2g).
+
+    | Battle | Duration | Attacker org lost / mp / eq | Defender org lost / mp / eq |
+    |---|---|---|---|
+    | INF6T attacks INF6 | 41 d 4 h = 988 h | 59.07306 / 1122 / 112.248 | 41.18713 / 783 / 78.35 |
+    | INF6 attacks INF6T | 18 d 19 h = 451 h | 59.12186 / 1125 / 112.571 | 14.16892 / 269 / 26.955 |
+
+    Against green–green INF6 (662 h, defender 20.79): a trained attacker deals **1.33 ×** the organisation damage
+    per hour (0.0417 against 0.0314 = 1 / 0.75: its attacks are all blocked, so damage follows the attack value) and
+    takes only **0.67 ×** (0.0598 against 0.0893). A trained defender takes the same damage per hour as a green one
+    (0.0314) and deals 1.47 ×. So **experience does raise the attacker's attacks**, as the O2h tooltip showed: the
+    prediction without it (24.7) is refuted, `.BD.` was a coincidental fit. Mp lost is again 19.0 × org lost.
+  - Sweep of where experience acts, now on all ten battles (`land_combat_variants.rs`, `VARIANTS="xp applies"`):
+    **all four (ABDF, the default) is best**, score 0.310; `.BD.` 0.371. The trained defender (6-6T: 443 h, −2%
+    −2%) agrees. The trained attacker does not: ours 795 h and 34.8 (−20%, −15%); it dies too soon, i.e. the green
+    defender's damage to a trained attacker is too high in our model (ours 0.0755 per hour, original 0.0598). Still
+    open, with the unequal 6-2 and 6-6H (−17%) and the capped 1-1. Defaults unchanged.

@@ -1,8 +1,9 @@
-//! Rule variants of one-on-one land combat against all eight `combat_analyzer` battles measured so far (needs
+//! Rule variants of one-on-one land combat against all ten `combat_analyzer` battles measured so far (needs
 //! `HOI4_DIR`).
 //!
 //! The battles: the same infantry division of 6, 3, 2 and 1 battalions on both sides (oracle O2b, O2d), INF6 against
-//! INF2 both ways (O2e), and INF6 against INF6 at half equipment both ways (O2f). Each variant is run 1000 times on
+//! INF2 both ways (O2e), INF6 against INF6 at half equipment both ways (O2f), and INF6 trained
+//! (`start_experience_factor = 0.2`) against green INF6 both ways (O2i). Each variant is run 1000 times on
 //! each battle and compared with the original's 1000-run means (`docs/CANON.md`, "Land combat resolution"). The test
 //! only prints; which variant agrees is recorded in CANON. It is slow in a debug build, so it is ignored by default:
 //!
@@ -28,16 +29,19 @@ struct Original {
     name: &'static str,
     attacker: (u32, &'static str),
     defender: (u32, &'static str),
+    /// Starting experience (`start_experience_factor`) of the attacker and the defender.
+    experience: (&'static str, &'static str),
     hours: f64,
     attacker_org: f64,
     defender_org: f64,
 }
 
-const ORIGINAL: [Original; 8] = [
+const ORIGINAL: [Original; 10] = [
     Original {
         name: "6-6",
         attacker: (6, "1"),
         defender: (6, "1"),
+        experience: ("0", "0"),
         hours: 662.0,
         attacker_org: 59.097,
         defender_org: 20.789,
@@ -46,6 +50,7 @@ const ORIGINAL: [Original; 8] = [
         name: "3-3",
         attacker: (3, "1"),
         defender: (3, "1"),
+        experience: ("0", "0"),
         hours: 1158.0,
         attacker_org: 59.074,
         defender_org: 15.251,
@@ -54,6 +59,7 @@ const ORIGINAL: [Original; 8] = [
         name: "2-2",
         attacker: (2, "1"),
         defender: (2, "1"),
+        experience: ("0", "0"),
         hours: 1527.0,
         attacker_org: 59.074,
         defender_org: 10.812,
@@ -62,6 +68,7 @@ const ORIGINAL: [Original; 8] = [
         name: "1-1",
         attacker: (1, "1"),
         defender: (1, "1"),
+        experience: ("0", "0"),
         hours: 2012.0,
         attacker_org: 40.069,
         defender_org: 7.575,
@@ -70,6 +77,7 @@ const ORIGINAL: [Original; 8] = [
         name: "6-2",
         attacker: (6, "1"),
         defender: (2, "1"),
+        experience: ("0", "0"),
         hours: 1689.0,
         attacker_org: 16.486,
         defender_org: 59.090,
@@ -78,6 +86,7 @@ const ORIGINAL: [Original; 8] = [
         name: "2-6",
         attacker: (2, "1"),
         defender: (6, "1"),
+        experience: ("0", "0"),
         hours: 477.0,
         attacker_org: 59.113,
         defender_org: 3.468,
@@ -86,6 +95,7 @@ const ORIGINAL: [Original; 8] = [
         name: "6H-6",
         attacker: (6, "0.5"),
         defender: (6, "1"),
+        experience: ("0", "0"),
         hours: 523.0,
         attacker_org: 59.112,
         defender_org: 8.210,
@@ -94,9 +104,28 @@ const ORIGINAL: [Original; 8] = [
         name: "6-6H",
         attacker: (6, "1"),
         defender: (6, "0.5"),
+        experience: ("0", "0"),
         hours: 1852.0,
         attacker_org: 48.703,
         defender_org: 59.071,
+    },
+    Original {
+        name: "6T-6",
+        attacker: (6, "1"),
+        defender: (6, "1"),
+        experience: ("0.2", "0"),
+        hours: 988.0,
+        attacker_org: 59.073,
+        defender_org: 41.187,
+    },
+    Original {
+        name: "6-6T",
+        attacker: (6, "1"),
+        defender: (6, "1"),
+        experience: ("0", "0.2"),
+        hours: 451.0,
+        attacker_org: 59.122,
+        defender_org: 14.169,
     },
 ];
 
@@ -271,7 +300,7 @@ fn variants() -> Vec<(String, Guesses, bool)> {
 
 #[test]
 #[ignore = "slow; run in release with --ignored"]
-fn rule_variants_against_all_eight_battles() {
+fn rule_variants_against_all_measured_battles() {
     let Ok(dir) = std::env::var("HOI4_DIR") else { return };
     let vfs = vfs::Vfs::new(vfs::discover_game_layers(Path::new(&dir)));
     let (db, _report) = data::Database::load(&vfs, &data::LoadOptions::default());
@@ -314,9 +343,10 @@ fn rule_variants_against_all_eight_battles() {
             let setup = Setup {
                 attacker_equipment: fixed(o.attacker.1),
                 defender_equipment: fixed(o.defender.1),
+                attacker_experience: fixed(o.experience.0),
+                defender_experience: fixed(o.experience.1),
                 attacker_tactics: if with_tactics { attacker_tactics.clone() } else { Vec::new() },
                 defender_tactics: if with_tactics { defender_tactics.clone() } else { Vec::new() },
-                ..Setup::default()
             };
             let capped = o.name == "1-1";
             let cap = if capped { INF1_CUT } else { MAX_HOURS };
