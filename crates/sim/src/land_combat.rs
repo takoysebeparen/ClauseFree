@@ -24,8 +24,11 @@
 //! Tactics are picked by weight every `TACTIC_SWAP_FREQUENCEY` hours from the lists in [`Setup`]; which tactics a
 //! side may pick depends on triggers and doctrines (script layer, M5), so the caller gives the lists.
 //!
-//! Not modelled yet: terrain, rivers, forts, entrenchment, counter tactics and phases, several divisions, width,
-//! reserves, leaders, planning, supply, air, combat width penalties.
+//! Terrain and rivers ([`Setup::terrain`], [`Setup::river`]) multiply the attacker's attack and, by default, its
+//! breakthrough (wiki, "Land battle"; a hypothesis until oracle O4).
+//!
+//! Not modelled yet: sub-unit terrain modifiers, forts, entrenchment, counter tactics and phases, several divisions,
+//! width, reserves, leaders, planning, supply, air, combat width penalties.
 
 use std::fmt;
 
@@ -60,6 +63,10 @@ pub struct CombatRules {
     pub piercing: Vec<(Fixed, Fixed)>,
     /// `BASE_NIGHT_ATTACK_PENALTY` (−0.5 means half the attacks at night).
     pub night_penalty: Fixed,
+    /// `RIVER_CROSSING_PENALTY` and `RIVER_CROSSING_PENALTY_LARGE`: the attacker's modifier when it attacks across a
+    /// small or a large river.
+    pub river_small: Fixed,
+    pub river_large: Fixed,
     /// `COMBAT_MINIMUM_TIME` in hours.
     pub minimum_hours: u32,
     /// `TACTIC_SWAP_FREQUENCEY`: hours between tactic picks.
@@ -148,6 +155,9 @@ pub struct Guesses {
     /// the division started the battle with (`experience` if it started green). A variant for locating where
     /// experience acts.
     pub experience_applies: [bool; 4],
+    /// Whether the terrain and river modifiers of [`Setup`] also change the attacker's breakthrough, not only its
+    /// attack (wiki, "Land battle": "the attacker receives attack and breakthrough penalties in rough terrain").
+    pub terrain_on_breakthrough: bool,
     /// Factor on the damage of the attacker's hits (for example the average of combat tactics).
     pub attacker_damage: Fixed,
     /// Factor on the damage of the defender's hits.
@@ -180,6 +190,7 @@ impl Default for Guesses {
             experience_by_enemy_strength: false,
             experience_rate: Fixed::ONE,
             experience_applies: [true; 4],
+            terrain_on_breakthrough: true,
             attacker_damage: Fixed::ONE,
             defender_damage: Fixed::ONE,
         }
@@ -191,6 +202,27 @@ impl Guesses {
     pub fn without_night(mut self) -> Guesses {
         self.night = [false; 24];
         self
+    }
+
+    /// The variant that fits the measured battles best (`docs/CANON.md`, "Land combat resolution", oracles O2–O2j): no
+    /// night, green −25%, the observed experience gain (1.528 × the define, trained at hour 655), gained experience not
+    /// changing the attacker's attacks, the attacker's attacks following manpower × equipment share and the
+    /// defender's attacks and the attacker's breakthrough the equipment share. Its remaining errors (experienced
+    /// divisions, the capped 1-1) are documented there. Not the default, because it is fitted, not derived.
+    pub fn best_fit() -> Guesses {
+        let fixed =
+            |raw: i64, scale: i64| Fixed::from_int(raw).checked_div(Fixed::from_int(scale)).unwrap_or(Fixed::ONE);
+        Guesses {
+            attacks_scale: Scaling::Product,
+            defender_attacks_scale: Scaling::Linear,
+            breakthrough_scale: Scaling::Linear,
+            defense_scale: Scaling::None,
+            experience: fixed(3, 4),
+            experience_gain: true,
+            experience_rate: fixed(1528, 1000),
+            experience_applies: [false, true, true, true],
+            ..Guesses::default().without_night()
+        }
     }
 
     /// The same guesses with `hours` night hours a day starting at 19:00.
@@ -240,6 +272,17 @@ pub struct Setup {
     /// factor is [`Guesses::experience`] until experience is gained.
     pub attacker_experience: Fixed,
     pub defender_experience: Fixed,
+    /// The attacker's modifier from the terrain of the defender's province (its category's `units = { attack }` in
+    /// `common/terrain`, for example −0.15 in forest; 0 on plains). See [`terrain_attack`].
+    pub terrain: Fixed,
+    /// The attacker's modifier for crossing a river ([`CombatRules::river_small`] or `river_large`; 0 without one).
+    pub river: Fixed,
+}
+
+/// The attacker's modifier from a terrain category: its `units = { attack = ... }` (0 if it has none). Sub-unit
+/// terrain modifiers (`common/units`) are not applied yet; the infantry of these scenarios has none.
+pub fn terrain_attack(category: &data::terrain::TerrainCategory) -> Fixed {
+    category.unit_modifiers.iter().find(|(key, _)| key == "attack").map_or(Fixed::ZERO, |(_, value)| *value)
 }
 
 impl Default for Setup {
@@ -251,6 +294,8 @@ impl Default for Setup {
             defender_tactics: Vec::new(),
             attacker_experience: Fixed::ZERO,
             defender_experience: Fixed::ZERO,
+            terrain: Fixed::ZERO,
+            river: Fixed::ZERO,
         }
     }
 }
@@ -334,6 +379,8 @@ impl CombatRules {
             hit_without_defense: chance("CHANCE_TO_AVOID_HIT_AT_NO_DEF")?,
             piercing: thresholds.into_iter().zip(values).collect(),
             night_penalty: number("BASE_NIGHT_ATTACK_PENALTY")?,
+            river_small: number("RIVER_CROSSING_PENALTY")?,
+            river_large: number("RIVER_CROSSING_PENALTY_LARGE")?,
             minimum_hours: u32::try_from(minimum.trunc().max(0))
                 .map_err(|_| CombatError::MissingDefine(format!("{SECTION}.COMBAT_MINIMUM_TIME")))?,
             tactic_swap_hours: u32::try_from(swap.trunc())
@@ -484,6 +531,10 @@ pub fn random_round(x: Fixed, rng: &mut Rng) -> u32 {
 struct Volley {
     attack_scale: Scaling,
     tactic: Fixed,
+    /// Other factors on the shooter's attack (terrain and river for the attacker).
+    shooter_factor: Fixed,
+    /// Other factors on the target's defense or breakthrough.
+    target_factor: Fixed,
     target_defense: Fixed,
     defense_scale: Scaling,
     damage: Fixed,
@@ -509,12 +560,14 @@ fn fire(
     attack = attack
         * shooter.factor(volley.attack_scale)
         * shooter.experience_factor(rules, guesses, volley.shooter_experience)
-        * volley.tactic.max(Fixed::ZERO);
+        * volley.tactic.max(Fixed::ZERO)
+        * volley.shooter_factor;
     if volley.night {
         attack = attack * (Fixed::ONE + rules.night_penalty);
     }
     let damage = volley.damage;
     let defense = volley.target_defense
+        * volley.target_factor
         * target.factor(volley.defense_scale)
         * target.experience_factor(rules, guesses, volley.target_experience);
     let attack = attack.checked_div(ten).unwrap_or(Fixed::ZERO);
@@ -606,6 +659,10 @@ pub fn battle_with(
         experience_hours: Fixed::ZERO,
         start_experience: setup.defender_experience.clamp(Fixed::ZERO, Fixed::ONE),
     };
+    // Wiki: the factors multiply, and the result is at least 1%.
+    let one_percent = Fixed::ONE.checked_div(Fixed::from_int(100)).unwrap_or(Fixed::ZERO);
+    let situation = ((Fixed::ONE + setup.terrain) * (Fixed::ONE + setup.river)).max(one_percent);
+    let breakthrough_situation = if guesses.terrain_on_breakthrough { situation } else { Fixed::ONE };
     let mut hours = 0;
     let mut winner = Winner::None;
     let (mut tactic_a, mut tactic_d) = (None, None);
@@ -627,6 +684,8 @@ pub fn battle_with(
         let attack = Volley {
             attack_scale: guesses.attacks_scale,
             tactic: sum(|t| t.attacker),
+            shooter_factor: situation,
+            target_factor: Fixed::ONE,
             target_defense: defender.defense,
             defense_scale: guesses.defense_scale,
             damage: guesses.attacker_damage,
@@ -637,6 +696,8 @@ pub fn battle_with(
         let answer = Volley {
             attack_scale: guesses.defender_attacks_scale,
             tactic: sum(|t| t.defender),
+            shooter_factor: Fixed::ONE,
+            target_factor: breakthrough_situation,
             target_defense: attacker.breakthrough,
             defense_scale: guesses.breakthrough_scale,
             damage: guesses.defender_damage,
@@ -700,6 +761,8 @@ mod tests {
             hit_without_defense: f("0.4"),
             piercing: vec![(f("1"), f("1")), (f("0.75"), f("0.8")), (f("0.5"), f("0.65")), (f("0"), f("0.5"))],
             night_penalty: f("-0.5"),
+            river_small: f("-0.3"),
+            river_large: f("-0.6"),
             minimum_hours: 4,
             tactic_swap_hours: 12,
             experience_per_hour: f("0.0001"),
@@ -809,6 +872,34 @@ mod tests {
         assert_eq!(after_battle.experience_factor(&r, &gain, false), Fixed::ONE);
         let green_side = Side { start_experience: Fixed::ZERO, ..after_battle };
         assert_eq!(green_side.experience_factor(&r, &gain, false), f("0.75"));
+    }
+
+    #[test]
+    fn rough_terrain_and_rivers_weaken_the_attacker() {
+        let r = rules();
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        let stats = DivisionStats {
+            soft_attack: f("36"),
+            defense: f("132"),
+            breakthrough: f("18"),
+            hp: f("150"),
+            organisation: f("60"),
+            ..Default::default()
+        };
+        let g = Guesses::best_fit();
+        let lost = |setup: &Setup| -> f64 {
+            (0..200u64)
+                .map(|i| {
+                    let res = battle_with(&stats, &stats, setup, &r, &g, 24 * 365, &mut Rng::new(3, i));
+                    res.defender.organisation.raw() as f64
+                })
+                .sum()
+        };
+        let plains = lost(&Setup::default());
+        let forest = lost(&Setup { terrain: f("-0.15"), ..Setup::default() });
+        let forest_river = lost(&Setup { terrain: f("-0.15"), river: r.river_small, ..Setup::default() });
+        assert!(forest < plains, "{forest} {plains}");
+        assert!(forest_river < forest, "{forest_river} {forest}");
     }
 
     #[test]

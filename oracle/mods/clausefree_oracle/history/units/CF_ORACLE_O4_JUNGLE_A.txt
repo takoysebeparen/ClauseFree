@@ -1,0 +1,26 @@
+# ClauseFree oracle scenario O4: CF_ORACLE_INF6_A (6 infantry battalions, green, full equipment) in province 12742 (British Africa, owner ENG).
+# The defender's province 10803 is jungle in map/definition.csv; no river on the border; no bunker in either province
+# (history/states). Found with a scan of map/provinces.bmp and map/rivers.bmp; ENG attacks from 12742.
+
+division_template = {
+	name = "CF Oracle INF6"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+		infantry = { x = 0 y = 2 }
+		infantry = { x = 1 y = 0 }
+		infantry = { x = 1 y = 1 }
+		infantry = { x = 1 y = 2 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF Oracle O4 JUNGLE A"
+		location = 12742
+		division_template = "CF Oracle INF6"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+}

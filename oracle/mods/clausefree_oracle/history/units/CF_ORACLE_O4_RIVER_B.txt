@@ -1,0 +1,26 @@
+# ClauseFree oracle scenario O4: CF_ORACLE_INF6_B (6 infantry battalions, green, full equipment) in province 7972 (owner FRA).
+# The defender's province 7972 is forest in map/definition.csv; a small river (rivers.bmp indices 3-4) along the whole border; no bunker in either province
+# (history/states). Found with a scan of map/provinces.bmp and map/rivers.bmp; ENG attacks from 13213.
+
+division_template = {
+	name = "CF Oracle INF6"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+		infantry = { x = 0 y = 2 }
+		infantry = { x = 1 y = 0 }
+		infantry = { x = 1 y = 1 }
+		infantry = { x = 1 y = 2 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF Oracle O4 RIVER B"
+		location = 7972
+		division_template = "CF Oracle INF6"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+}

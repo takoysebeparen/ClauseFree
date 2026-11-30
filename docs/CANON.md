@@ -988,3 +988,25 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     ratio of the two sides' levels, on the damage taken, as an extra power of the level factor on damage dealt or
     taken, from the starting or the gained level. The best model stays `.BDF` with breakthrough `e`, score 0.2386 on
     twelve battles (`land_combat_variants.rs`); defaults unchanged. **Open.**
+- **Baseline for the next steps** (2026-12-01): `Guesses::best_fit()` collects the best variant above (no night,
+  green −25%, experience gained at 1.528 × the define and not raising the attacker's attacks, attacks `m·e`,
+  defender attacks and breakthrough `e`). It is fitted, so it is not the default; terrain and the later factors are
+  compared as changes against it.
+
+### Terrain and rivers in land combat
+- Status: wiki-only (rule); data verified; oracle O4 prepared, not run
+- Source: `common/terrain/00_terrain.txt` (revision `8873ec77`): attacker modifier `units = { attack = ... }` per
+  category: forest −0.15, hills −0.25, mountain −0.5, urban −0.3, jungle −0.3, marsh −0.4; plains and desert none.
+  `NDefines.NMilitary.RIVER_CROSSING_PENALTY = -0.3`, `RIVER_CROSSING_PENALTY_LARGE = -0.6`; `rivers.bmp` indices
+  0–6 are small rivers, 7–11 large (`RIVER_SMALL_START_INDEX`, `RIVER_SMALL_STOP_INDEX`, `RIVER_LARGE_STOP_INDEX`).
+  The `infantry` sub-unit has no terrain modifiers of its own in 1.20. Wiki ("Land battle", read 2026-12-01): the
+  attacker receives attack **and breakthrough** penalties in rough terrain and −30% / −60% crossing a river; all
+  combat factors multiply, the product is at least 1%.
+- Ours: `sim::land_combat::Setup::terrain` (from `terrain_attack` of the defender's province's category) and
+  `Setup::river`, multiplied: `(1 + terrain) × (1 + river)`, at least 0.01, on the attacker's attack and, while
+  `Guesses::terrain_on_breakthrough` is on (default, wiki), on its breakthrough. Guesses: the defender's province
+  decides the terrain; a river counts when it runs along the shared border (any river pixel on it).
+- Oracle O4 (`oracle/README.md`): ENG–FRA border pairs in forest, hills, jungle, desert, and forest across a small
+  river, found by scanning the map files. Predictions in `crates/sim/tests/land_combat_o4.rs`: with the penalty on
+  breakthrough too, the battle shortens (forest −7%, hills −12%, jungle −15%, forest and river −19% against plains);
+  on attack only, it barely changes (−1 to −2%) and only the defender's loss falls.

@@ -58,8 +58,12 @@ works, whether combat order within an hour matters.
 3. **One-on-one combat** (`sim::land_combat`): the hourly loop above for one attacker against one defender in one
    province, no terrain, no tactics, no reserves. Compare with `combat_analyzer` on the same pair. **First version
    written** (2026-11-22): same winner as O2, duration and losses off by 7–60% (`CANON.md`); O2d (division sizes) is to locate the
-   difference before anything is tuned.
-4. Add, one at a time and each with its own oracle scenario: terrain and rivers, multiple divisions and targeting,
+   difference before anything is tuned. **Closed with a documented error** (2026-12-01, oracles O2b–O2j, twelve
+   battles): `Guesses::best_fit` (fitted, not the default) is within about 2–8% for green and trained divisions; open
+   are experienced divisions (15–20%: they are stronger in the original than the shown ±25% per level gives) and the
+   one-battalion battle (`CANON.md`, "Land combat resolution"). Later steps compare changes against this baseline.
+4. Add, one at a time and each with its own oracle scenario: terrain and rivers (**in progress**: modelled as
+   `Setup::terrain` and `Setup::river`, oracle O4 ready), multiple divisions and targeting,
    reserves and width, tactics and phases, night, entrenchment and planning, armor and piercing, experience,
    retreat and the end of battle.
 5. Record each confirmed rule in `CANON.md` with the scenario id; mark M4 done when the scenarios of step 4 agree.

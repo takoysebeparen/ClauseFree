@@ -44,6 +44,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2h2 | The exact hour each side becomes trained, for equal (INF2–INF2) and unequal (INF6–INF2) divisions | **done**: both sides at exactly 28 Jan 19:00 (hour 655) in both battles; size does not matter |
 | O2i | Does a division's experience raise the damage of its attacks (trained INF6 against green INF6, both ways)? | **done 2026-11-30**: yes; trained attacker 988 h, defender loses 41.19 (both predictions refuted); trained defender 451 h, 14.17 (as predicted) |
 | O2j | Does experience gained in battle raise the attacker's damage? Does the trained attacker's extra resistance grow with its level? | **done 2026-12-01**: gained experience does not raise the attacker's damage; breakthrough tooltip normal (18.0); experienced sides stronger than the model |
+| O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **open**: ten OOBs `CF_ORACLE_O4_*` ready |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 
@@ -283,3 +284,48 @@ line; its attack 37.8 = 36 × 1.05 (Attack tactic); the green defender's attack 
 "−25%" went away. INF6 attacks INF2R: attacker won 1000, 76 d 1 h = 1825 h, attacker org 36.69217 / mp 697 / eq
 69.763, defender 59.07865 / 1124 / 112.447. INF6R attacks INF6: attacker won 827, defender 173, 46 d 10 h = 1114 h,
 attacker 54.80895 / 1041 / 104.156, defender 58.69801 / 1115 / 111.599. Details in `docs/CANON.md`.
+
+### O4: terrain and rivers
+
+Milestone M4, step 4 starts with terrain. `common/terrain/00_terrain.txt` gives each category an attacker modifier
+`units = { attack = ... }` (forest −0.15, hills −0.25, jungle −0.30; plains and desert none) and the defines give
+`RIVER_CROSSING_PENALTY = -0.3` (small river) and `-0.6` (large). The wiki ("Land battle") says these cut the
+attacker's attack **and breakthrough** and that all factors multiply. The two readings give clearly different battles
+(below). The pairs were found with `oracle/tools/find_border_pairs.py <game dir> ENG FRA`, which scans `map/provinces.bmp`, `map/rivers.bmp`, `map/definition.csv` and
+`history/states` for ENG–FRA borders; the plains pair of O2 came out of the same scan, as a check.
+
+| Scenario | OOBs (ENG attacks from → FRA defends in) | Defender's terrain |
+|---|---|---|
+| forest | `CF_ORACLE_O4_FOREST_A` 10764 → `_B` 12719 | forest, no river |
+| hills | `CF_ORACLE_O4_HILLS_A` 4997 → `_B` 7963 | hills, no river |
+| jungle | `CF_ORACLE_O4_JUNGLE_A` 12742 → `_B` 10803 | jungle, no river |
+| desert | `CF_ORACLE_O4_DESERT_A` 8103 → `_B` 4902 | desert (control: no modifier), no river |
+| river | `CF_ORACLE_O4_RIVER_A` 13213 → `_B` 7972 | forest, small river along the whole border |
+
+1. Same setup as O2 (oracle playset, new 1936 game, paused, `disable_weather`). The ten files must be in the installed
+   mod before the game starts.
+2. Tooltips first: run `combat_analyzer ENG FRA CF_ORACLE_O4_RIVER_A CF_ORACLE_O4_RIVER_B 1 30`, open the battle and
+   screenshot the attacker's **attack** and **breakthrough** tooltips and the defender's **attack** and **defense**
+   (expected on the attacker: lines for terrain −15% and river crossing −30%, on breakthrough too if the wiki is
+   right). Note the terrain shown in the battle window.
+3. New game, same setup. Run one at a time, screenshot the console after each:
+   - `combat_analyzer ENG FRA CF_ORACLE_O4_FOREST_A CF_ORACLE_O4_FOREST_B 1000`
+   - `combat_analyzer ENG FRA CF_ORACLE_O4_HILLS_A CF_ORACLE_O4_HILLS_B 1000`
+   - `combat_analyzer ENG FRA CF_ORACLE_O4_JUNGLE_A CF_ORACLE_O4_JUNGLE_B 1000`
+   - `combat_analyzer ENG FRA CF_ORACLE_O4_DESERT_A CF_ORACLE_O4_DESERT_B 1000`
+   - `combat_analyzer ENG FRA CF_ORACLE_O4_RIVER_A CF_ORACLE_O4_RIVER_B 1000`
+
+Our predictions (`crates/sim/tests/land_combat_o4.rs`, `Guesses::best_fit`, which gives 697 h / 21.9 on plains
+against the original's 662 h / 20.8, so compare the **change from plains**, not the absolute numbers):
+
+| Battle | Penalty on attack and breakthrough (wiki) | On attack only |
+|---|---|---|
+| plains (O2, measured 662 h, 20.79) | 697 h, defender loses 21.9 | 697 h, 21.9 |
+| forest | 645 h (−7%), 17.2 | 691 h (−1%), 18.5 |
+| hills | 610 h (−12%), 14.3 | 687 h (−1%), 16.2 |
+| jungle | 593 h (−15%), 12.9 | 687 h (−1%), 15.1 |
+| desert | 697 h, 21.9 (no change) | 697 h, 21.9 |
+| forest + small river | 562 h (−19%), 10.5 | 685 h (−2%), 12.8 |
+
+The defender wins all of them in both readings; the duration tells the readings apart (the attacker's breakthrough
+decides how fast it is worn down), the defender's loss tells how big the penalty is.

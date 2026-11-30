@@ -374,6 +374,7 @@ fn rule_variants_against_all_measured_battles() {
                 defender_experience: fixed(o.experience.1),
                 attacker_tactics: if with_tactics { attacker_tactics.clone() } else { Vec::new() },
                 defender_tactics: if with_tactics { defender_tactics.clone() } else { Vec::new() },
+                ..Setup::default()
             };
             let capped = o.name == "1-1";
             let cap = if capped { INF1_CUT } else { MAX_HOURS };
