@@ -6,7 +6,7 @@ what to set up, what to run, and what to copy back. Each result is recorded in `
 
 ## Ground rules for every run
 
-- Note the game version and revision from `hoi4_rev.txt` in the game folder (current reference: 1.20.0.0, `8873ec77`).
+- Note the game version and revision from `hoi4_rev.txt` in the game folder (current reference: 1.20.1.0, `0fd124c5`; scenarios up to O2j were measured on 1.20.0.0, `8873ec77`).
 - Use a playset with **no mods except `mods/clausefree_oracle`** (see below). Other mods change the numbers.
 - Single player, **not Ironman** (the console is disabled in Ironman).
 - Copy results as text where possible (console output, `logs/game.log`); screenshots are fine for UI numbers.
@@ -47,6 +47,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **open**: ten OOBs `CF_ORACLE_O4_*` ready |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
+| P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **open**: tools ready (`tools/profile_sampler.ps1`, `tools/profile_summary.py`) |
 
 ### O2: `combat_analyzer` output
 
@@ -329,3 +330,58 @@ against the original's 662 h / 20.8, so compare the **change from plains**, not 
 
 The defender wins all of them in both readings; the duration tells the readings apart (the attacker's breakthrough
 decides how fast it is worn down), the defender's loss tells how big the penalty is.
+
+### P1: where the original spends its time (milestone M4.5)
+
+Questions. (a) Does the time to simulate one in-game month grow as the date advances, and by how much? (b) How many
+cores does the game keep busy, and how much of the work sits on one thread? (c) Does the game itself report timings
+per system? Everything here is black-box: operating-system counters for the process, file timestamps, and the
+console's own documented commands. No debugger, no injection, no disassembly.
+
+The instruments:
+
+- `tools/profile_sampler.ps1` reads, every 5 s, the CPU time of the process and of each of its threads, its memory,
+  and the timestamp of `save games/autosave*`. With autosave set to **monthly** (the `autosave="MONTHLY"` line in
+  `Documents/Paradox Interactive/Hearts of Iron IV/settings.txt`; it is set on the maintainer's machine), every
+  rewrite marks one in-game month, so the gaps between rewrites are "real seconds per in-game month". Checked
+  2026-12-01 on a stand-in process only (one busy thread shows as 1.0 core and share 1.0; a rewritten file is
+  caught), **not yet on the game**.
+- `tools/profile_summary.py <folder>` prints those gaps with cores busy and the busiest thread's share.
+- The console (`documentation/console_commands_documentation.md`, none marked "not available in release build"):
+  `observe` (play no country, "no longer shows messages or pauses the game"), `gamespeed <0-5>`,
+  `gamestate_timer on/off` ("recording of how long an hour / day / week etc takes to process"), `timer` ("prints out
+  debug timing info"), `timer_dump`, `timer_restart`, `profile on/off/print/clear`. What these print, and where, is
+  unknown: finding out is part of P1a.
+
+Setup: the playset with **no mods at all** (not even the oracle mod), single player, not Ironman. Write down the game
+version, the resolution and graphics preset, and close other heavy programs. Do not move the camera or the window
+during a run: drawing costs time too, and it should stay the same from start to end.
+
+**P1a: what the game's own timers print (about 10 minutes).**
+
+1. Start a 1936 game (any country), stay paused, open the console.
+2. Run `gamestate_timer on`, `timer_restart`, `profile on`, then `gamespeed 5` and close the console.
+3. After about one in-game month: open the console, run `gamespeed 0`, then `timer`, `timer_dump`, `profile print`,
+   `gamestate_timer off`.
+4. Copy back: screenshots of the console after each command, and the list of files in
+   `Documents/Paradox Interactive/Hearts of Iron IV/logs/` with their sizes (the `dir` output is fine); if any file
+   there grew (for example `time.log`, empty on 2026-12-01), send it too.
+
+**P1b: a long run (as long as you can leave the computer: ideally 1936 to 1946).**
+
+1. In a PowerShell window, from the ClauseFree folder, before starting the game:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File oracle\tools\profile_sampler.ps1 -OutDir profile_P1b
+   ```
+
+   It waits for `hoi4.exe` to appear and stops by itself when the game closes.
+2. Start a 1936 game, stay paused. Console: `observe`, then `gamespeed 5`. Close the console and leave the game alone.
+3. If P1a showed that `timer` or `profile print` give useful numbers, repeat them every in-game year
+   (`gamespeed 0`, the command, a screenshot, `gamespeed 5`) and write down the date of each.
+4. At the end, before closing the game: write down the exact in-game date shown at the top of the screen.
+5. Copy back: the whole `profile_P1b` folder, the final date, and the screenshots from step 3.
+
+Checks on the result: the number of autosaves in `autosaves.csv` should match the number of months between the start
+and the final date. If no autosave appeared at all, autosave does not run in `observe` mode; then P1b is repeated
+playing a country (choose a small one, so the player's own actions are few) instead of `observe`.

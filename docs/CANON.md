@@ -16,10 +16,14 @@ Disassembling or decompiling the game executable is **not** a permitted source. 
 
 ## Reference game build
 
-Entries below were checked against the installation's `hoi4_rev.txt`. Current reference: **game 1.20.0.0, revision
-`8873ec77`** (with DLC up to `dlc054_to_the_bitter_end`). Earlier entries were first made on revision `7c6c1c59`
-and re-checked on `8873ec77`: the parser baseline is identical, the data loaders report no unknown keys, and the
-counts (provinces, states, equipment, sub-units, OOB files, buildings) did not change. When the game updates, re-run
+Entries below were checked against the installation's `hoi4_rev.txt`. Current reference: **game 1.20.1.0, revision
+`0fd124c5`** (built 2026-11-25, with DLC up to `dlc054_to_the_bitter_end`). Earlier entries were first made on
+revisions `7c6c1c59` and `8873ec77` (1.20.0.0). Re-check on `0fd124c5` (2026-12-01): `parse_all --baseline` reads
+6334 script files with the same 39 known problem files and no new ones; the `coverage` example reports no unknown keys
+(only deferred script blocks and defects of the game's own files, 99 in all); the whole test suite passes with
+`HOI4_DIR` set, including the golden state hashes of the start world, which are built from the data. Oracle results
+measured on `8873ec77` (O1-O3, O2b-O2j) were **not** re-measured; they are assumed to carry over because the combat
+defines tests and the hashes did not change, which is evidence, not proof. When the game updates, re-run
 `parse_all --baseline` and the `coverage` example, then update this section.
 
 ## Entry template
