@@ -9,8 +9,29 @@ pub const MAX_MAGNIFICATION: f32 = 16.0;
 /// Frames rendered before an automatic screenshot, so that the map texture is on the GPU.
 pub const SCREENSHOT_AFTER_FRAMES: u32 = 30;
 
+/// Which painted view is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MapMode {
+    /// Terrain, colour map, relief and water (`render::terrain`).
+    #[default]
+    Terrain,
+    /// Owners' colours and borders (`render::political`).
+    Political,
+}
+
+impl MapMode {
+    pub fn next(self) -> MapMode {
+        match self {
+            MapMode::Terrain => MapMode::Political,
+            MapMode::Political => MapMode::Terrain,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Options {
+    /// The view shown first (and the one `--export` writes).
+    pub mode: MapMode,
     /// Write the painted political map (full size) to this PNG and exit, without opening a window.
     pub export: Option<PathBuf>,
     /// Open the window, take a screenshot into this PNG after a few frames and exit.
@@ -23,8 +44,9 @@ pub struct Options {
     pub scale: Option<f32>,
 }
 
-pub const USAGE: &str = "usage: clausefree [--export map.png] [--screenshot shot.png] [--window 1600x900] \
-[--focus <province id>] [--scale <map pixels per screen pixel>]\n\
+pub const USAGE: &str = "usage: clausefree [--mode terrain|political] [--export map.png] [--screenshot shot.png] \
+[--window 1600x900] [--focus <province id>] [--scale <map pixels per screen pixel>]\n\
+In the window, M switches between the terrain and the political view.\n\
 The game directory is taken from the HOI4_DIR environment variable.";
 
 /// Parses the command line (without the program name).
@@ -34,6 +56,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, Str
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
+            "--mode" => {
+                let v = value()?;
+                o.mode = match v.as_str() {
+                    "terrain" => MapMode::Terrain,
+                    "political" => MapMode::Political,
+                    _ => return Err(format!("--mode {v}: expected terrain or political")),
+                };
+            }
             "--export" => o.export = Some(PathBuf::from(value()?)),
             "--screenshot" => o.screenshot = Some(PathBuf::from(value()?)),
             "--window" => {
@@ -108,12 +138,24 @@ mod tests {
         assert_eq!(o.export, Some(PathBuf::from("a.png")));
         assert_eq!(o.screenshot, Some(PathBuf::from("b.png")));
         assert_eq!((o.window, o.focus, o.scale), (Some((800, 600)), Some(42), Some(0.5)));
+        assert_eq!(o.mode, MapMode::Terrain, "terrain unless asked");
+        assert_eq!(parse_args(args("--mode political")).map(|o| o.mode), Ok(MapMode::Political));
+        assert_eq!(MapMode::Terrain.next().next(), MapMode::Terrain);
         assert_eq!(parse_args(Vec::new()), Ok(Options::default()));
     }
 
     #[test]
     fn rejects_bad_options() {
-        for bad in ["--window 800", "--window 0x5", "--focus x", "--scale -1", "--scale nan", "--export", "--what"] {
+        for bad in [
+            "--mode relief",
+            "--window 800",
+            "--window 0x5",
+            "--focus x",
+            "--scale -1",
+            "--scale nan",
+            "--export",
+            "--what",
+        ] {
             assert!(parse_args(args(bad)).is_err(), "{bad}");
         }
     }

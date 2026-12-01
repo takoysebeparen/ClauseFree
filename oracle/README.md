@@ -48,6 +48,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
+| M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **to do** |
 | P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); **P1b run 2026-12-01**: 1936 to February 1944 (power cut), report in `docs/PROFILING.md`; 1944–1946 not measured |
 
 ### O2: `combat_analyzer` output
@@ -381,6 +382,32 @@ plains; the map behind the console shows Djibouti and Niamey). Plains on `0fd124
 20.79), so the comparison of O4 with O2 holds across the game update; the desert, which has no attacker modifier, is
 the same battle as plains. With the plains equipment loss known, the defender's equipment lost also follows the attack
 factor: 33.466 / 39.508 = 0.847 (forest), 0.748 (hills), 0.716 (jungle), 0.551 (forest + river), per battle.
+
+### M1: reference screenshots of the map (milestone M6)
+
+Purpose: pictures of the original to put next to ClauseFree's (`tools/map_screenshots.ps1` takes ours into
+`target/m6/`), and two questions: does the map wrap around east-west, and how exactly can the camera be placed.
+No mod needed. This is a first, trial run: how well the camera can be repeated is part of the result.
+
+1. Game settings: windowed mode, resolution **1600 × 900**; graphics settings as you normally play (write them down,
+   especially texture quality).
+2. New game, 1936, any country; stay paused. Console: `nopausetext` (hides the pause banner).
+3. For each of the two map modes, **political** (the default) and **terrain** (the map mode buttons), take three
+   screenshots with any tool (Steam F12, or Win+Shift+S and paste into Paint); PNG if possible:
+   - `world`: zoomed out as far as the game allows;
+   - `europe_x2` and `europe_x8`: console `goto_province 6377` (centres on it), then zoom in to a middle and to the
+     closest level. Write down how many mouse-wheel steps from fully zoomed out each one took.
+4. Wrap-around: zoomed out, scroll the map west past Alaska. Does Siberia appear on the left (the map repeats), or
+   does it stop? Same eastwards past Kamchatka.
+5. Send back the six pictures, the wheel-step counts, the settings and the answer to step 4.
+
+Helper for running it by script: `oracle/tools/m1_window.ps1` (screenshot of the game window's client area, clicks,
+exact mouse-wheel steps, console commands). Tried 2026-12-02 up to the scenario screen: the window's client area is
+exactly 1600 × 900; the game, started as `hoi4.exe` without the launcher, shows "Couldn't verify ownership of
+item(s)" in the main menu. No reference screenshot taken yet.
+
+Our matching views: `terrain_world`, `terrain_europe_x2`, `terrain_europe_x8` and the same for `political_*`
+(window 1600 × 900; `--scale 0.5` and `--scale 0.125` are 2 and 8 screen pixels per map pixel).
 
 ### P1: where the original spends its time (milestone M4.5)
 

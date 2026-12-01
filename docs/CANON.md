@@ -1083,3 +1083,39 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     2026-12-01).
   - The first desert pair (North Darfur → B.E.T.) could not start: both states are `impassable = yes`. The control was
     re-run as O4b with British Somaliland → French Somaliland.
+
+### Map rendering
+- Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses
+  marked. Nothing here is compared with screenshots of the original yet (oracle M1).
+- Terrain atlas (`gfx/FX/constants.fxh`, `standardfuncsgfx.fxh`, `pdxmap.shader`): `map/terrain/atlas0.dds` holds
+  `MAP_NUM_TILES = 4` × 4 tiles of `TEXELS_PER_TILE = 512` texels (`ATLAS_TEXEL_POW2_EXPONENT = 11`, 2048 texels).
+  Tile number n is column n mod 4, row n div 4 from the top. The tile of a map pixel comes from `terrain.bmp`
+  through the graphical terrain table (`common/terrain/00_terrain.txt`, `terrain = { name = { type color = { index }
+  texture } }`; the file's comment says `color` is the index in `terrain.bmp`'s colour table). Tiles repeat
+  `TERRAIN_TILE_FREQ = 128` times over the map height (x scaled by width / height, so tiles are square). The shader
+  blends the tiles of the four nearest map pixels bilinearly.
+- Colour map (`pdxmap.shader`, `GetOverlay` in `standardfuncsgfx.fxh`): `colormap_rgb_cityemissivemask_a.dds`
+  (2816 × 1024, half the map; alpha = city lights mask) is blended over the tile colour with the "overlay" blend in
+  gamma space (`ToGamma` = power 0.45, `ToLinear` = power 2.2), then mixed with `COLORMAP_OVERLAY_STRENGTH = 0.75`.
+- Normals (`pdxmap.shader`): `world_normal.bmp` (half the map) read as `.rbg - 0.5`: red east-west, **blue up**,
+  green north-south.
+- Water (`pdxwater.shader`): height divided by `95.7 / 255`, shore fade between 0.954 and 1 of that, so the water
+  level is 95.7 on the heightmap's 0..255 scale. Checked on 1.20 data: every sea pixel has height 89, 99.2% of lake
+  pixels and 2.0% of land pixels (coast) are below 96. Underwater pass (`pdxmap.shader`): tint = colour map ×
+  `WATER_COLOR_LIGHTNESS = 0.5`, faded into the sea-floor texture between heights 5.3 and 13.0 (world units), floor
+  texture repeating every 32 map pixels (`MAP_SIZE / 32`). The surface adds refraction, a reflection cube map,
+  Fresnel, waves and ice.
+- `terrain.bmp` on 1.20 uses indices outside the graphical table on 53 pixels (48, 61, 63, 64, 74, 77, 80).
+- Ours (`render::terrain`, CPU, one atlas texel per map pixel, i.e. the atlas mip level with 16 texels per tile):
+  tile of the pixel's own index (no blending of neighbours, which only matters close up); colour map overlay as
+  above; water where the height is below 95.7, coloured by the underwater formula with `colormap_water_0.dds` as
+  the tint. Pixels with an index outside the table get a neutral grey under the colour map.
+- Guesses: texture values are gamma-encoded and the power 2.2 is used both ways; the shader's `MAP_POW2_X/Y` (set by
+  the engine, not in the files) are 1; world height = heightmap / 10; the underwater tint is `colormap_water_0`;
+  normal-map green grows northwards; relief shading with a made-up sun direction (`render::terrain::TerrainStyle`).
+  Left out: the water surface (reflection, Fresnel, waves), snow, mud, ice, shadows, point and city lights, fog of
+  war, distance fog, the day-night cycle, rivers.
+- `map/terrain/*_0/_1/_2.dds`: each next file is half the size and only `_0` has mip levels; presumably the texture
+  quality setting (not checked).
+- The DDS files are DXT1, DXT5 or uncompressed 32-bit BGRA, plus two cube maps (`reflection*.dds`); all others decode
+  (`crates/dds/tests/decode.rs`).

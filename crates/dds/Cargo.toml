@@ -1,0 +1,8 @@
+[package]
+name = "dds"
+description = "DirectDraw Surface (.dds) texture decoder: DXT1, DXT5 and uncompressed RGB(A), all mip levels"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]

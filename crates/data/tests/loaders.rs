@@ -90,7 +90,10 @@ fn terrain_categories_with_modifier_blocks() {
     assert!(t.get("ocean").is_some_and(|o| o.is_water && o.naval_terrain));
     // `mystery = 1` is a plain value where only blocks are allowed: reported, not kept.
     assert!(report.issues.iter().any(|i| i.path.ends_with("mystery")));
-    assert_eq!(report.count(&IssueKind::Deferred), 1, "graphical terrain goes to the renderer");
+    // The graphical terrain table is read now; this entry lacks `color` and `texture`.
+    assert_eq!(report.count(&IssueKind::Deferred), 0);
+    assert_eq!(report.count(&IssueKind::Missing("type, color and texture")), 1);
+    assert!(t.graphical.is_empty());
 }
 
 #[test]

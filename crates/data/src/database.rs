@@ -133,6 +133,11 @@ impl Database {
                 report.push("map/definition.csv", 0, "map.definition.terrain", IssueKind::BrokenReference("terrain"));
             }
         }
+        for g in &self.terrain.graphical {
+            if self.terrain.get(&g.category).is_none() {
+                report.push("common/terrain", 0, "terrain.terrain.type", IssueKind::BrokenReference("terrain"));
+            }
+        }
         let mut owner_of = std::collections::BTreeMap::new();
         for s in self.states.by_id.values() {
             for p in &s.provinces {

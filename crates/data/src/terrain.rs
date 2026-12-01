@@ -1,4 +1,5 @@
-//! Terrain categories: `common/terrain/*.txt`, block `categories`.
+//! Terrain categories: `common/terrain/*.txt`, block `categories`; and the graphical terrain table, block
+//! `terrain`, which maps a palette index of `terrain.bmp` to a category and a tile of the terrain texture atlas.
 //!
 //! The fields are the ones present in the game files. Numbers are stored exactly as written; their meaning in combat,
 //! movement and supply is defined by the systems that use them (and verified there).
@@ -52,15 +53,41 @@ pub struct UnitTypeModifiers {
     pub units: NumberList,
 }
 
+/// One entry of the graphical terrain table (`terrain = { name = { type = ... color = { index } texture = n } }`).
+///
+/// The file's own comment says: `type` refers to the terrain category, `color` is the index in the bitmap colour
+/// table of `terrain.bmp`. Names repeat in the game files (`desert` three times), so entries are kept in order and
+/// looked up by index, not by name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GraphicalTerrain {
+    pub name: String,
+    /// Terrain category (`type`), checked when the database is assembled.
+    pub category: String,
+    /// Palette index in `terrain.bmp` (`color = { index }`).
+    pub index: u8,
+    /// Tile of the terrain texture atlas (`texture`); the game files use 255 for lakes.
+    pub texture: u32,
+    pub spawn_city: bool,
+    pub perm_snow: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Terrain {
     /// Categories in definition order.
     pub categories: Vec<TerrainCategory>,
+    /// Graphical terrain entries in definition order.
+    pub graphical: Vec<GraphicalTerrain>,
 }
 
 impl Terrain {
     pub fn get(&self, name: &str) -> Option<&TerrainCategory> {
         self.categories.iter().find(|c| c.name == name)
+    }
+
+    /// The graphical terrain for a `terrain.bmp` palette index. If several entries name the same index, the first is
+    /// used (and the others were reported when loading); what the original does then is not measured.
+    pub fn graphical_for_index(&self, index: u8) -> Option<&GraphicalTerrain> {
+        self.graphical.iter().find(|g| g.index == index)
     }
 }
 
@@ -92,9 +119,64 @@ pub fn parse_file(src: &Source, report: &mut Report, terrain: &mut Terrain) {
             }
         }
     }
-    // Graphical terrain types for terrain.bmp belong to the renderer.
-    top.defer_matching(|k| k == "terrain" || k == "graphical_terrain" || k == "ambient_object");
+    for entry in top.take_all("terrain") {
+        let Some(block) = ctx.block(entry, "terrain.terrain") else { continue };
+        for item in block.entries() {
+            let Some(body) = ctx.block(item, "terrain.terrain.<name>") else { continue };
+            let Some(g) = parse_graphical(item.key.text, body, &mut ctx) else { continue };
+            if terrain.graphical_for_index(g.index).is_some() {
+                ctx.issue(item.span, "terrain.terrain.color", IssueKind::Redefinition("first"));
+            }
+            terrain.graphical.push(g);
+        }
+    }
+    // Not used yet; they belong to the renderer.
+    top.defer_matching(|k| k == "graphical_terrain" || k == "ambient_object");
     top.finish(&mut ctx);
+}
+
+fn parse_graphical(name: &str, block: &Block<'_>, ctx: &mut Ctx<'_, '_>) -> Option<GraphicalTerrain> {
+    const S: &str = "terrain.terrain.<name>";
+    let mut f = Fields::new(block, S);
+    let mut g = GraphicalTerrain { name: name.to_string(), ..Default::default() };
+    let category = f.take("type").and_then(|e| ctx.text(e, &format!("{S}.type")));
+    let index = match f.take("color") {
+        Some(e) => {
+            let list = ctx.block(e, &format!("{S}.color")).map(|b| ctx.u32_list(b, &format!("{S}.color")));
+            match list.as_deref() {
+                Some([i]) => match u8::try_from(*i) {
+                    Ok(i) => Some(i),
+                    Err(_) => {
+                        ctx.issue(e.span, format!("{S}.color"), IssueKind::InvalidValue("a palette index 0..=255"));
+                        None
+                    }
+                },
+                Some(_) => {
+                    ctx.issue(e.span, format!("{S}.color"), IssueKind::InvalidValue("{ index }"));
+                    None
+                }
+                None => None,
+            }
+        }
+        None => None,
+    };
+    let texture = f.take("texture").and_then(|e| ctx.u32(e, &format!("{S}.texture")));
+    if let Some(e) = f.take("spawn_city") {
+        g.spawn_city = ctx.bool(e, &format!("{S}.spawn_city")).unwrap_or(false);
+    }
+    if let Some(e) = f.take("perm_snow") {
+        g.perm_snow = ctx.bool(e, &format!("{S}.perm_snow")).unwrap_or(false);
+    }
+    let span = block.span;
+    f.finish(ctx);
+    let (Some(category), Some(index), Some(texture)) = (category, index, texture) else {
+        ctx.issue(span, S, IssueKind::Missing("type, color and texture"));
+        return None;
+    };
+    g.category = category;
+    g.index = index;
+    g.texture = texture;
+    Some(g)
 }
 
 fn number_list(block: &Block<'_>, schema: &str, ctx: &mut Ctx<'_, '_>) -> NumberList {

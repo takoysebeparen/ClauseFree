@@ -22,7 +22,8 @@ Speed is never claimed before it is measured. That is why M4.5 exists.
 | M4 | First oracle-verified system | Land combat reproduces measured results from the original within documented tolerances. Establishes the oracle workflow. **(in progress: plan in `docs/M4_LAND_COMBAT.md`, scenarios in `oracle/`)** |
 | M4.5 | Profile the original | A written report of where the original spends its time and what grows with in-game time (per system, early game vs. late game, per-core load), measured as a black box (frame/tick timings, process counters; no disassembly). Lists the top causes and which ones our architecture avoids by design. **(done 2026-12-01: report in `docs/PROFILING.md`, 1936 to early 1944 measured per year, per system and per thread, with the top causes; 1944–1946 and a second run not measured)** |
 | M5 | Script VM | Triggers/effects/modifiers/scopes execute; events and on-actions run; coverage tracked against `documentation/`. |
-| M6 | Map parity | Map rendering visually matches the original at all zoom levels. **(in progress: plan in `docs/M6_MAP.md`; steps 1–2 done: crate `map`, flat political map in a window)** |
+| M6 | Map parity | Map rendering visually matches the original at all zoom levels. **(in progress: plan in `docs/M6_MAP.md`; steps 1–2 done: crate `map`, flat political map in a window; step 4
+done: crate `dds`; step 5 first version: terrain view)** |
 | M7 | UI from data | `.gui`/`.gfx` interpreter drives the real interface; hand-written windows removed. |
 | M8 | Playable slice | A 1936 start where the player can move units, fight, produce and research, faster than the original on the same machine. |
 | M9 | Saves & multiplayer | Command-log replays, snapshots, deterministic lockstep. |

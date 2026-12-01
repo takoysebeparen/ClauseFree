@@ -16,7 +16,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CRATES: -p clausewitz -p common -p data -p map -p render -p sim -p vfs
+  CRATES: -p clausewitz -p common -p data -p dds -p map -p render -p sim -p vfs
 
 jobs:
   test:

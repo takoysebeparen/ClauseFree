@@ -6,6 +6,7 @@
 
 pub mod colors;
 pub mod political;
+pub mod terrain;
 
 use std::io::Write;
 

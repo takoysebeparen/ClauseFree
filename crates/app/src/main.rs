@@ -1,7 +1,8 @@
-//! ClauseFree window: the political map at the start date (`docs/M6_MAP.md`, step 2).
+//! ClauseFree window: the map at the start date, as terrain or as the political map (`docs/M6_MAP.md`, steps 2
+//! and 5).
 //!
 //! A developer build, not the game interface. Controls: mouse wheel zooms at the cursor, left or middle mouse button
-//! drags the map, arrow keys / WASD pan, Escape quits. `--screenshot` and `--export` run without a person at the
+//! drags the map, arrow keys / WASD pan, M switches the view, Escape quits. `--screenshot` and `--export` run without a person at the
 //! keyboard (see `view::USAGE`).
 
 mod view;
@@ -18,11 +19,13 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 use bevy::window::{PrimaryWindow, WindowResolution};
 use map::Raster;
 
-use crate::view::{Options, SCREENSHOT_AFTER_FRAMES};
+use crate::view::{MapMode, Options, SCREENSHOT_AFTER_FRAMES};
 
 /// Everything loaded before the window opens.
 struct Loaded {
-    image: Raster<[u8; 4]>,
+    political: Raster<[u8; 4]>,
+    /// `None` if the terrain files could not be read (the reason was printed); the political view still works.
+    terrain: Option<Raster<[u8; 4]>>,
     map: map::ProvinceMap,
 }
 
@@ -42,8 +45,23 @@ fn load() -> Result<Loaded, String> {
     let world = sim::World::from_database(&db, &sim::Setup::default()).map_err(|e| e.to_string())?;
     let map = map::load_province_map(&vfs, &db.provinces).map_err(|e| e.to_string())?;
     let layout = render::PoliticalLayout::build(&db, &world);
-    let image = render::paint(&map, &layout, &db, &render::PoliticalStyle::default());
-    Ok(Loaded { image, map })
+    let political = render::paint(&map, &layout, &db, &render::PoliticalStyle::default());
+    let terrain = match render::terrain::TerrainInputs::load(&vfs, &db, (map.width(), map.height())) {
+        Ok(inputs) => {
+            let (image, report) = render::terrain::paint(&inputs, &render::terrain::TerrainStyle::default());
+            let untextured: u64 = report.untextured.values().sum();
+            if untextured > 0 {
+                let indices: Vec<&u8> = report.untextured.keys().collect();
+                eprintln!("terrain: {untextured} land pixels without an atlas tile (terrain.bmp indices {indices:?})");
+            }
+            Some(image)
+        }
+        Err(e) => {
+            eprintln!("warning: terrain view unavailable: {e}");
+            None
+        }
+    };
+    Ok(Loaded { political, terrain, map })
 }
 
 fn main() -> ExitCode {
@@ -62,9 +80,19 @@ fn main() -> ExitCode {
         }
     };
     if let Some(path) = &options.export {
+        let image = match options.mode {
+            MapMode::Political => &loaded.political,
+            MapMode::Terrain => match &loaded.terrain {
+                Some(t) => t,
+                None => {
+                    eprintln!("error: the terrain view is unavailable");
+                    return ExitCode::FAILURE;
+                }
+            },
+        };
         let written = std::fs::File::create(path)
             .map_err(|e| e.to_string())
-            .and_then(|f| render::write_png(&loaded.image, std::io::BufWriter::new(f)).map_err(|e| e.to_string()));
+            .and_then(|f| render::write_png(image, std::io::BufWriter::new(f)).map_err(|e| e.to_string()));
         return match written {
             Ok(()) => {
                 eprintln!("wrote {}", path.display());
@@ -87,11 +115,27 @@ struct MapView {
     start_center: (f32, f32),
 }
 
+/// The painted views: images until the first frame, then handles.
 #[derive(Resource)]
-struct MapTexture(Option<Image>);
+struct MapTextures {
+    pending: Vec<(MapMode, Image)>,
+    handles: Vec<(MapMode, Handle<Image>)>,
+    shown: MapMode,
+}
+
+fn gpu_image(raster: &Raster<[u8; 4]>) -> Image {
+    let bytes: Vec<u8> = raster.as_slice().iter().flatten().copied().collect();
+    Image::new(
+        Extent3d { width: raster.width(), height: raster.height(), depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        bytes,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
 
 fn run_window(options: Options, loaded: Loaded) -> ExitCode {
-    let size = (loaded.image.width(), loaded.image.height());
+    let size = (loaded.political.width(), loaded.political.height());
     let mut start_center = (0.0, 0.0);
     if let Some(id) = options.focus {
         match loaded.map.extents.get(&data::provinces::ProvinceId(id)) {
@@ -106,14 +150,12 @@ fn run_window(options: Options, loaded: Loaded) -> ExitCode {
             }
         }
     }
-    let bytes: Vec<u8> = loaded.image.as_slice().iter().flatten().copied().collect();
-    let image = Image::new(
-        Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        bytes,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    );
+    let mut pending = vec![(MapMode::Political, gpu_image(&loaded.political))];
+    if let Some(t) = &loaded.terrain {
+        pending.push((MapMode::Terrain, gpu_image(t)));
+    }
+    let shown = if loaded.terrain.is_some() { options.mode } else { MapMode::Political };
+    drop(loaded);
     let window = options.window.unwrap_or(view::DEFAULT_WINDOW);
 
     let exit = App::new()
@@ -134,9 +176,9 @@ fn run_window(options: Options, loaded: Loaded) -> ExitCode {
         )
         .insert_resource(ClearColor(Color::BLACK))
         .insert_resource(MapView { size, options, start_center })
-        .insert_resource(MapTexture(Some(image)))
+        .insert_resource(MapTextures { pending, handles: Vec::new(), shown })
         .add_systems(Startup, setup)
-        .add_systems(Update, (zoom, pan, quit_on_escape, auto_screenshot))
+        .add_systems(Update, (zoom, pan, switch_mode, quit_on_escape, auto_screenshot))
         .run();
     match exit {
         AppExit::Success => ExitCode::SUCCESS,
@@ -151,12 +193,15 @@ fn window_size(window: &Window) -> (f32, f32) {
 fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    mut texture: ResMut<MapTexture>,
+    mut textures: ResMut<MapTextures>,
     view: Res<MapView>,
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
-    if let Some(image) = texture.0.take() {
-        commands.spawn(Sprite::from_image(images.add(image)));
+    let pending = std::mem::take(&mut textures.pending);
+    textures.handles = pending.into_iter().map(|(mode, image)| (mode, images.add(image))).collect();
+    let shown = textures.shown;
+    if let Some((_, handle)) = textures.handles.iter().find(|(m, _)| *m == shown) {
+        commands.spawn(Sprite::from_image(handle.clone()));
     }
     let win = window_size(&window);
     let scale = view::clamp_scale(view.options.scale.unwrap_or(f32::INFINITY), view.size, win);
@@ -233,6 +278,17 @@ fn pan(
         win,
     );
     transform.translation = Vec3::new(x, y, transform.translation.z);
+}
+
+fn switch_mode(keys: Res<ButtonInput<KeyCode>>, mut textures: ResMut<MapTextures>, mut sprite: Single<&mut Sprite>) {
+    if !keys.just_pressed(KeyCode::KeyM) {
+        return;
+    }
+    let next = textures.shown.next();
+    if let Some((_, handle)) = textures.handles.iter().find(|(m, _)| *m == next) {
+        sprite.image = handle.clone();
+        textures.shown = next;
+    }
 }
 
 fn quit_on_escape(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>) {

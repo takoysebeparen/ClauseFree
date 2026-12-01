@@ -85,8 +85,19 @@ cities, units), `interface/` map-mode sprites.
    reference set: about 5 places × 3 zoom levels (closest, middle, furthest) × 2 map modes (terrain, political).
 4. **DDS loader.** Read the block-compressed textures in `map/terrain/` (format detected from the header, typed
    errors). A crate is chosen then; the choice is recorded here.
+   **Done 2026-12-02**: own decoder, crate `dds` (no dependency), written from the public description of the DDS
+   header and the BC1/BC3 blocks: DXT1, DXT5, masked 16/24/32-bit, all mip levels; cube maps, volumes and `DX10`
+   headers are reported as unsupported. All 60 textures of `map/terrain` decode (the 2 cube maps are skipped); the
+   decoded atlas shows its 16 terrain tiles correctly by eye.
 5. **Terrain.** Atlas tiles chosen by `terrain.bmp` through the graphical-terrain table (now deferred in
    `data::terrain`), normal map, colour map, heightmap relief, water and coasts, rivers, seasonal grading.
+   **First version 2026-12-02** (`data::terrain::GraphicalTerrain`, `render::terrain`; facts and guesses in
+   `CANON.md`, "Map rendering"). Painted on the CPU at one atlas texel per map pixel, in parallel (0.14 s for the
+   whole map on 12 threads, release build); `clausefree --mode terrain` (the default; M switches to political). By
+   eye: deserts, forests, mountains with relief, shallow and deep water look like the game's terrain from middle
+   and far zoom. Close up (×8) it is blocky: the original samples the full-resolution atlas per screen pixel and
+   blends neighbouring tiles, which needs a GPU shader (next). Not yet: rivers, snow/mud, water surface effects, lighting as in the game.
+   Screenshots: `tools/map_screenshots.ps1` now takes every view in both modes (`terrain_*`, `political_*`).
 6. **Borders and map modes.** Border textures (`border_*`), widths from `00_graphics.lua`, gradient borders, the zoom
    at which the political colour fades in and out.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.

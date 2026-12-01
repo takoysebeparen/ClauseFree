@@ -28,7 +28,8 @@ This is the same idea as [OpenMW](https://openmw.org) for *Morrowind*.
 ## Map view (developer build)
 
 ```bash
-cargo run -p app --release                                   # window: wheel zooms, drag or arrows pan, Esc quits
+cargo run -p app --release                                   # window: wheel zooms, drag or arrows pan, M switches
+                                                             # terrain / political, Esc quits
 cargo run -p app --release -- --screenshot shot.png          # take a screenshot and close
 cargo run -p app --release -- --focus 6377 --scale 0.5       # start on a province, magnified twice
 ```
