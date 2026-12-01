@@ -4,7 +4,8 @@
 #
 # Actions (coordinates are inside the game window's client area, in physical pixels):
 #   info                      print the client area's position and size
-#   shot <file.png>           save the client area as PNG
+#   shot <file.png>           save the client area as PNG (copied from the screen: windows on top show up)
+#   wshot <file.png>          save the client area as PNG from the window itself (PrintWindow), even when covered
 #   click <x> <y>             left click
 #   move <x> <y>              move the mouse there
 #   wheel <steps> [<x> <y>]   mouse wheel steps (positive = towards the screen / zoom in), one notch at a time
@@ -105,6 +106,28 @@ public static class CfWin {
         }
     }
 
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+
+    // The window's own content (PW_RENDERFULLCONTENT), unaffected by other windows lying on top of it.
+    // Cropped to the client area.
+    public static bool WindowShot(IntPtr h, string path) {
+        RECT w; GetWindowRect(h, out w);
+        int[] c = Client(h);
+        int ww = w.Right - w.Left, wh = w.Bottom - w.Top;
+        using (Bitmap full = new Bitmap(ww, wh, PixelFormat.Format32bppArgb)) {
+            bool ok;
+            using (Graphics g = Graphics.FromImage(full)) {
+                IntPtr dc = g.GetHdc();
+                ok = PrintWindow(h, dc, 2);
+                g.ReleaseHdc(dc);
+            }
+            if (!ok) return false;
+            Rectangle crop = new Rectangle(c[0] - w.Left, c[1] - w.Top, c[2], c[3]);
+            using (Bitmap client = full.Clone(crop, PixelFormat.Format24bppRgb)) { client.Save(path, ImageFormat.Png); }
+        }
+        return true;
+    }
+
     static bool Key(ushort vk, ushort scan, uint flags) {
         INPUT[] a = new INPUT[1]; a[0].type = 1;
         a[0].u.ki.wVk = vk; a[0].u.ki.wScan = scan; a[0].u.ki.dwFlags = flags;
@@ -162,6 +185,11 @@ switch ($Action) {
         Start-Sleep -Milliseconds 300
         $path = [System.IO.Path]::GetFullPath($Rest[0])
         [CfWin]::Shot($h, $path)
+        Write-Output "saved $path"
+    }
+    "wshot" {
+        $path = [System.IO.Path]::GetFullPath($Rest[0])
+        if (-not [CfWin]::WindowShot($h, $path)) { Write-Error "PrintWindow failed"; exit 6 }
         Write-Output "saved $path"
     }
     "move" {

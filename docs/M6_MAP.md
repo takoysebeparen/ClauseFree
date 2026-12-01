@@ -83,6 +83,18 @@ cities, units), `interface/` map-mode sprites.
 3. **Oracle procedure for screenshots (O-M1).** Find a repeatable way to place the original's camera (candidates:
    `goto_province`, `debug_lockcamera`, `cameraclamp`, `debug_zoom`; camera defines in `00_graphics.lua`). Take the
    reference set: about 5 places × 3 zoom levels (closest, middle, furthest) × 2 map modes (terrain, political).
+   **First set done 2026-12-02** (one place, Hanover; procedure, settings and pitfalls in `oracle/README.md`, M1):
+   wheel steps counted from fully zoomed out and `goto_province` give a repeatable camera. Findings that change the
+   plan:
+   - The map **wraps** east-west (Kamchatka and Alaska side by side). Our renderer must wrap too.
+   - The original's **terrain map mode is not a bare terrain map**: country colours stay on top except at the closest
+     zooms, where both modes fade the colour out. Our `--mode terrain` (no political colour) therefore has no
+     counterpart in the original; it is the layer under the overlay. The comparison pairs should be political
+     overlay over terrain, as the game shows.
+   - The camera is tilted (perspective), not top-down; fully zoomed out the map fills the window width inside a
+     metal frame with the logo, and the night side is darkened.
+   - Close up the original draws 3D cities, factories, railways, trains and soldiers (step 7).
+   Side-by-side pairs: `target/m6/compare/` (made by hand, not yet by `tools/map_screenshots.ps1`).
 4. **DDS loader.** Read the block-compressed textures in `map/terrain/` (format detected from the header, typed
    errors). A crate is chosen then; the choice is recorded here.
    **Done 2026-12-02**: own decoder, crate `dds` (no dependency), written from the public description of the DDS
@@ -108,8 +120,11 @@ Steps 1–2 are the slice for the first showable result (`ROADMAP.md`); 3 starts
 
 ## Open questions
 
-- Does the map wrap horizontally, and how does the camera behave at the seam? (Observe in the original.)
-- How to set an exact camera height in the original for repeatable screenshots.
+- ~~Does the map wrap horizontally?~~ Yes (oracle M1). Still open: the straight north-south line seen in the sea at
+  the seam.
+- ~~How to set an exact camera height in the original?~~ Wheel steps from fully zoomed out (oracle M1). Open: the
+  camera height and tilt each step corresponds to, so that our camera can be made the same rather than matched by
+  eye.
 - At which camera heights the original switches between its zoom levels (terrain detail, political colour, map
   names). `00_graphics.lua` has several `*_CAMERA_*` cut-offs; which ones drive the map look is to be measured.
 - What the three detail levels `_0/_1/_2` of each texture are (graphics settings or zoom levels).

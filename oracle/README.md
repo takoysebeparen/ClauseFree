@@ -48,7 +48,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
-| M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **to do** |
+| M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **done 2026-12-02**: 8 shots in `target/m6/original/`; the map wraps; terrain map mode keeps the political colours (see below) |
 | P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); **P1b run 2026-12-01**: 1936 to February 1944 (power cut), report in `docs/PROFILING.md`; 1944–1946 not measured |
 
 ### O2: `combat_analyzer` output
@@ -402,9 +402,54 @@ No mod needed. This is a first, trial run: how well the camera can be repeated i
 5. Send back the six pictures, the wheel-step counts, the settings and the answer to step 4.
 
 Helper for running it by script: `oracle/tools/m1_window.ps1` (screenshot of the game window's client area, clicks,
-exact mouse-wheel steps, console commands). Tried 2026-12-02 up to the scenario screen: the window's client area is
-exactly 1600 × 900; the game, started as `hoi4.exe` without the launcher, shows "Couldn't verify ownership of
-item(s)" in the main menu. No reference screenshot taken yet.
+exact mouse-wheel steps, console commands). `wshot` takes the picture from the window itself (`PrintWindow`), so
+windows lying on top of the game (an assistant's overlay, notifications) do not get into it; `shot` copies the screen.
+
+**Done 2026-12-02** (game 1.20.1.0.0fd1, started as `hoi4.exe` without the launcher; the main menu shows "Couldn't
+verify ownership of item(s)", which did not stop anything). Run by an assistant through `m1_window.ps1`, the
+maintainer watching.
+
+- Settings (`settings.txt`): windowed 1600 × 900, `multi_sampling=4`, `maxanisotropy=4`, `shadows=no`,
+  `texture_quality=0`, `draw_hires_terrain=no`, `draw_postfx=no`, `high_gfx_shaders=yes`, `draw_map_full_res=yes`,
+  `camera_tilt=100`, `centered_zoom_in=yes`; everything else in `mapRenderingOptions` on. Language Russian. No mods.
+- State: 1936 scenario, Germany, 12:00 1 January 1936, never unpaused. Console: `nopausetext`, `debug_nogui`
+  (hides all interface, unit counters and tooltips; also hides the console itself, see pitfalls).
+- Camera recipe, repeatable: wheel 60 steps out at the window centre (fully out), N steps in at the centre, then
+  `goto_province 6377` (Hanover), wait until the camera stops, Escape (clears the province selection that `goto`
+  leaves), screenshot. For N > 14 the camera is centred at N = 14 first and again at N: `goto` glides there, slowly
+  when close.
+- Shots in `target/m6/original/` (not committed): `political_*` and `terrain_*` for `world` (N = 0), `europe_x2`
+  (N = 21, about the extent of our `--scale 0.5`), `europe_x8` (N = 28, about our `--scale 0.125`) and `europe_max`
+  (N = 32, the closest zoom; more steps change nothing). `wrap_dateline_terrain.png`: the camera on province 1135
+  (the westernmost land province of `provinces.bmp`) at N = 18. Side-by-side pairs with ours: `target/m6/compare/`.
+- Wrap-around: **yes**. Centred on province 1135, the screen shows Kamchatka on the left and Alaska with the Aleutians
+  on the right, with no gap: the left and right edges of the map join. A straight north-south line is seen in the
+  sea where the edges meet (not examined further).
+- What the original shows (by eye):
+  - Fully out, the whole map width fills the window; above and below it a metal frame with the game's logo on top
+    covers the polar rows. The night side of the globe is darkened, with a curved day-night line (noon in Europe).
+  - The camera is tilted (perspective), not straight down: the top of the screen shows more map than the bottom. How the
+    tilt changes with zoom was not measured.
+  - The **terrain map mode** (button "Режим карты: местность", key F5) keeps the political colours: at N = 0 and 21
+    it looks almost like the political mode; from N = 28 the terrain fill shows through more strongly, state names
+    appear and railways are tinted. The political colour fades out close up in both modes: at N = 32 the ground,
+    forests and 3D models of cities, factories, airfields, bridges, trains and soldiers are seen.
+  - Country names lie on the map, curved, at all zooms down to N = 21; at N ≥ 28 the political mode shows no names.
+  - One wheel step changes the zoom only a little: 32 steps from fully out to closest.
+
+Pitfalls found on the way (kept here so the next run does not repeat them):
+
+- With `corner_scrolling=yes` (the default) a mouse pointer **outside** the window counts as touching its edge: the
+  camera scrolls without end and `goto_province` seems to do nothing. For the run it was set to `no` in
+  `settings.txt` (game closed) and restored afterwards. With it off, the pointer is parked 60 px below the window.
+- The pointer over the map highlights the province under it; with the pointer outside the window there is no
+  highlight in the `debug_nogui` shots.
+- Moving the mouse cancels the glide of `goto_province`; send `goto` after the pointer is parked.
+- `debug_nogui` also hides the console, so `console` in `m1_window.ps1` types blind. If one toggle key is lost the
+  console's open/closed state is inverted and typed letters go to the game as hotkeys (W opens research, and so
+  on). Turning the interface on for anything but the shots avoids this.
+- With the game window not in front, the hover state freezes (a tooltip stays), so it is not a way to hide the
+  pointer.
 
 Our matching views: `terrain_world`, `terrain_europe_x2`, `terrain_europe_x8` and the same for `political_*`
 (window 1600 × 900; `--scale 0.5` and `--scale 0.125` are 2 and 8 screen pixels per map pixel).

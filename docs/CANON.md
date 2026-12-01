@@ -1086,7 +1086,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 
 ### Map rendering
 - Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses
-  marked. Nothing here is compared with screenshots of the original yet (oracle M1).
+  marked. First screenshots of the original exist (oracle M1, next entry); nothing in this entry has been compared
+  with them in detail yet.
 - Terrain atlas (`gfx/FX/constants.fxh`, `standardfuncsgfx.fxh`, `pdxmap.shader`): `map/terrain/atlas0.dds` holds
   `MAP_NUM_TILES = 4` × 4 tiles of `TEXELS_PER_TILE = 512` texels (`ATLAS_TEXEL_POW2_EXPONENT = 11`, 2048 texels).
   Tile number n is column n mod 4, row n div 4 from the top. The tile of a map pixel comes from `terrain.bmp`
@@ -1119,3 +1120,21 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   quality setting (not checked).
 - The DDS files are DXT1, DXT5 or uncompressed 32-bit BGRA, plus two cube maps (`reflection*.dds`); all others decode
   (`crates/dds/tests/decode.rs`).
+
+### Map camera, wrap-around and map modes (oracle M1)
+- Status: verified by observation (screenshots, game 1.20.1.0.0fd1, settings in `oracle/README.md`, M1)
+- Source: oracle scenario M1, 2026-12-02; shots in `target/m6/original/` (not committed)
+- Behaviour:
+  - The map wraps east-west: with the camera on province 1135 (westernmost land of `provinces.bmp`) Kamchatka and
+    Alaska are on screen together, with no gap.
+  - The camera is tilted (perspective). 32 mouse-wheel steps lead from fully zoomed out to the closest zoom; more
+    steps change nothing. Fully out, the map width fills the window and a metal frame with the logo covers the top
+    and bottom rows; the night side is darkened along a curved day-night line.
+  - The terrain map mode keeps the country colours over the terrain; the terrain fill shows more strongly from about
+    28 steps in, with state names and tinted railways. Close up (32 steps) both modes fade the country colour out
+    and show 3D cities, buildings, trains and soldiers.
+  - `goto_province <id>` glides the camera to the province (slowly at close zoom), leaves it selected (yellow
+    outline, state in white) and is cancelled by moving the mouse.
+- Ours: no wrap-around yet (`render`), straight-down camera, no frame, no day-night shading; `--mode terrain` has no
+  political colour at all. To be changed under M6.
+- Test: oracle M1
