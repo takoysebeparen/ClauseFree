@@ -1,0 +1,88 @@
+# Milestone M6: map parity
+
+Goal (from `ROADMAP.md`): map rendering visually matches the original at all zoom levels. This file is the working
+plan; facts move to `CANON.md` as they are verified.
+
+## What "matches" means
+
+The comparison is by eye, as a player would see it, backed by screenshots taken the same way in both programs:
+
+- same window size, same in-game date, same map mode, same interface hidden;
+- the camera placed on a named province with the console (`goto_province <id>`, listed in
+  `documentation/console_commands_documentation.md`) and at a recorded zoom level;
+- screenshots of the original and of ClauseFree side by side, plus a per-pixel difference image.
+
+The maintainer's judgement on the side-by-side pair is the acceptance test ("indistinguishable to the eye"). A numeric
+difference score is recorded with each pair so that regressions are visible, but no score threshold is the target by
+itself. How to put the original's camera at an exact, repeatable height is not known yet (see open questions).
+
+## Rules for sources (maintainer decision, 2026-12-01)
+
+- Map files (`map/`, `map/terrain/`, `gfx/`), `common/terrain/`, `common/defines/00_graphics.lua` and the shipped
+  `documentation/` are data and are read freely.
+- The shipped shader files (`gfx/FX/*.shader`, `*.fxh`) may be **read for facts only**: which textures are used,
+  what a channel means, a numeric parameter. Their code and its structure are **not** copied or translated; our
+  shaders are written from scratch and checked against screenshots. Every fact taken from a shader file is recorded
+  in `CANON.md` with the file it came from. (Also in `CONTRIBUTING.md`.)
+- No game file is committed (textures, bitmaps, screenshots of the original included); tests read the game from
+  `HOI4_DIR` and skip without it.
+
+## Inputs (game 1.20.1.0, rev `0fd124c5`)
+
+`map/default.map` names the map files. Sizes below were read from the file headers.
+
+| File | Content | Format |
+|---|---|---|
+| `provinces.bmp` | one colour per province; colour → id in `definition.csv` | 5632 × 2048, 24 bit |
+| `heightmap.bmp` | height | 5632 × 2048, 8 bit, grey palette (index = grey level) |
+| `terrain.bmp` | graphical terrain index; `common/terrain/00_terrain.txt`, block `terrain = { ... color = { index } texture = n }` maps it to an atlas tile | 5632 × 2048, 8 bit palette |
+| `rivers.bmp` | river pixels by palette index; `NDefines` `RIVER_*_INDEX` give small/large ranges | 5632 × 2048, 8 bit palette |
+| `trees.bmp` | tree density/type by palette index; `default.map` `tree = { 3 4 7 10 }` lists the indices that count as trees | 1650 × 600, 8 bit palette |
+| `cities.bmp` | city density | 5632 × 2048, 8 bit palette |
+| `world_normal.bmp` | normal map | 2816 × 1024, 24 bit (half size) |
+| `map/terrain/*.dds` | terrain atlas and normals, colour map, water colour, border textures, river surface, snow, mud, ice, fog | DDS, 3 detail levels (`_0/_1/_2`) |
+| `seasons.txt` | seasonal colour grading (`hsv_*`, `colorbalance_*` per season) | script |
+| `00_graphics.lua` | camera, border width, gradient borders, map mode transparency, railway/weather cut-offs | Lua defines |
+
+Not yet looked at: `gfx/map/` (none in this installation), `gfx/mapitems`, `gfx/entities` and `gfx/models` (trees,
+cities, units), `interface/` map-mode sprites.
+
+## Steps
+
+1. **Headless map raster (`crates/map`).** Read the bitmaps above through the VFS with typed errors and no panics:
+   province id per pixel (unknown colours and provinces with no pixels reported), height, terrain index, river index,
+   tree index, normals. Province borders from the id grid: every pair of 4-neighbour pixels with different ids, with
+   the number of contact pixels. Pairs across the left/right edge are kept separately, because whether the map wraps
+   horizontally is to be confirmed in the original. No GPU, no Bevy; usable by `sim` (adjacency, rivers on borders)
+   and by the renderer. Tests: synthetic bitmaps for every format branch, and the real map when `HOI4_DIR` is set.
+   **Done 2026-12-01** (`crates/map`). Measured on rev `0fd124c5`: all seven bitmaps decode; the five full-size
+   layers are 5632 × 2048; the heightmap palette is the identity grey ramp (index = grey level); 13 414 provinces in
+   `definition.csv`, 13 413 on the map (only province 0, black, terrain `unknown`, has no pixels); no pixel of an
+   unknown colour; 39 629 borders with 910 976 pixel edges, plus 86 pairs across the left/right seam. The border
+   count, edge total and seam count were reproduced by an independent script (numpy) on the same file.
+2. **Political map in a window (`crates/render`, `crates/app`, Bevy).** Flat map: province colour from the owner's
+   country colour (start date ownership from `data`), sea and lakes in a plain colour for now, province / state /
+   country borders, camera pan and zoom, horizontal wrap if confirmed. This is the first thing a player sees and the
+   base for all other layers. Not yet compared with the original.
+3. **Oracle procedure for screenshots (O-M1).** Find a repeatable way to place the original's camera (candidates:
+   `goto_province`, `debug_lockcamera`, `cameraclamp`, `debug_zoom`; camera defines in `00_graphics.lua`). Take the
+   reference set: about 5 places × 3 zoom levels (closest, middle, furthest) × 2 map modes (terrain, political).
+4. **DDS loader.** Read the block-compressed textures in `map/terrain/` (format detected from the header, typed
+   errors). A crate is chosen then; the choice is recorded here.
+5. **Terrain.** Atlas tiles chosen by `terrain.bmp` through the graphical-terrain table (now deferred in
+   `data::terrain`), normal map, colour map, heightmap relief, water and coasts, rivers, seasonal grading.
+6. **Borders and map modes.** Border textures (`border_*`), widths from `00_graphics.lua`, gradient borders, the zoom
+   at which the political colour fades in and out.
+7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
+8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
+   `CANON.md` as accepted.
+
+Steps 1–2 are the slice for the first showable result (`ROADMAP.md`); 3 starts as soon as 2 can make a screenshot.
+
+## Open questions
+
+- Does the map wrap horizontally, and how does the camera behave at the seam? (Observe in the original.)
+- How to set an exact camera height in the original for repeatable screenshots.
+- At which camera heights the original switches between its zoom levels (terrain detail, political colour, map
+  names). `00_graphics.lua` has several `*_CAMERA_*` cut-offs; which ones drive the map look is to be measured.
+- What the three detail levels `_0/_1/_2` of each texture are (graphics settings or zoom levels).

@@ -1,0 +1,10 @@
+[package]
+name = "map"
+description = "Map rasters read from the game's bitmaps: province ids per pixel, borders, height, terrain, rivers"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+data = { path = "../data" }
+vfs = { path = "../vfs" }

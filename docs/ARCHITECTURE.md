@@ -24,14 +24,15 @@ This document is the contract for the new engine. If code and this document disa
  render         map renderer, shaders, fonts           ─┐ read-only view of sim state
  ui             .gui/.gfx interpreter, widgets          ─┘ sends commands
  sim            deterministic world simulation (headless)
+ map            map rasters from the game's bitmaps: province ids, borders, height, terrain, rivers (headless)
  script         Clausewitz script compiler + VM (triggers, effects, modifiers, scopes)
  data           typed definitions built from parsed files (countries, units, ...)
  vfs            layered virtual file system (base game, DLC, mods)
  clausewitz     lossless lexer/parser for Paradox script and localisation files
 ```
 
-Crates: `clausewitz`, `vfs` (M1), `common` (fixed-point numbers), `data` (M2) and `sim` (M3) exist. Planned:
-`script`, `render`, `ui`, `app`.
+Crates: `clausewitz`, `vfs` (M1), `common` (fixed-point numbers), `data` (M2), `sim` (M3) and `map` (M6) exist.
+`map` depends only on `data` and `vfs`, so both `sim` and `render` may use it. Planned: `script`, `render`, `ui`, `app`.
 
 ## 3. Virtual file system and layering
 

@@ -12,6 +12,10 @@ ClauseFree reimplements an engine. To stay on the right side of copyright and li
 - **Forbidden:** decompiled or disassembled code of the game or of the Clausewitz engine; leaked source code; any
   code or text copied from them; contributions derived from such material. If you have seen leaked or decompiled
   source code, do not contribute to the subsystem it concerns.
+- **Shipped shader files** (`gfx/FX/*.shader`, `*.fxh`) are readable text in your copy, but they are Paradox's code.
+  Read them **for facts only** (which textures are used, what a channel means, a numeric parameter) and record each
+  fact in `docs/CANON.md` with its file. Never copy or translate their code or structure; write shaders from scratch
+  and check them against screenshots of the original.
 - **No assets.** Never commit game files, textures, fonts, sounds, localisation text, maps or extracted data.
   Tests that need the game must read it from `HOI4_DIR` and **skip** when it is absent.
 - **No circumvention.** Do not add or discuss tools that bypass licence or DLC checks.
