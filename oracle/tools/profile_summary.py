@@ -55,6 +55,9 @@ def main(argv):
 
     cuts = []
     for row in saves:
+        # The game writes autosave_temp.hoi4 first and then autosave.hoi4 (seen 2026-12-01): one month, one cut.
+        if "_temp" in row.get("file", ""):
+            continue
         t = float(row["t_s"])
         if cuts and t - cuts[-1] < merge:
             continue

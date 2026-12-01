@@ -48,7 +48,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
-| P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); P1b (long run) open |
+| P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); P1b (long run) open: autopilot tested on the game (`-Test`), long run next |
 
 ### O2: `combat_analyzer` output
 
@@ -428,25 +428,67 @@ threads; Germany played, speed 5, 1 January 12:00 to 31 January 04:00 1936, 712 
 month, `gamespeed 0`, `timer`, `timer_dump`, `profile print` (invalid args), `profile`, `gamestate_timer off`.
 Results are in `docs/PROFILING.md`.
 
-**P1b: a long run (as long as you can leave the computer: ideally 1936 to 1946).**
+**P1b: a long run, 1936 to 1946, with nobody at the computer.**
 
-1. In a PowerShell window, from the ClauseFree folder, before starting the game:
+The yearly console steps are typed by `tools/p1b_autopilot.ps1`. It presses keys in the game window as a person would
+and reads the files the game writes; nothing is injected. It counts in-game months from rewrites of the monthly
+autosave and checks the count against the date on the last row of every `timer_dump` it asks for (and corrects it).
+Plan: on 1 February 1936 `profile` (off); every 1 January `gamespeed 0`, `timer_dump`, `timer_restart`, `profile`
+(on), `gamespeed 5`; every 1 February `profile` (off); on 1 January 1946 `gamespeed 0`, `timer_dump`,
+`gamestate_timer off`. Safety: keys go
+only to the game's window when it is in front; each step must produce its file (`timer_dump_*.txt`, `profiler.log`,
+`gametimer_*.tsv`), or the autopilot stops pressing keys for the rest of the run and only logs. While it runs, Windows
+is asked not to sleep or turn the display off. Log: `<folder>/autopilot.log`.
+
+Checked 2026-12-01 **without the game**, against a stand-in window that plays the console (opens on the key left of
+1, logs any key typed while it is closed, writes the same files, autosaves every 12 s): the four test steps and a
+two-year run (end year 1938) went through with no key outside the open console, a reused dump file name was
+detected, a deliberately skipped autosave was corrected from the dump's date (the count said January 1937, the dump
+said 1 February; the end step then came on 1 January 1938 exactly), and the window was brought back to the front
+after another window took the focus just before a January step. If the window cannot be brought forward within
+about a minute, the step is tried again on the next autosave.
+
+**Test run on the game, 2026-12-01** (revision `0fd124c5`, `-Test`, 1 January to 6 May 1936): all four steps went
+through, each with its check. Found: autosave **does** run in `observe` mode, monthly; the game writes
+`autosave_temp.hoi4` first and `autosave.hoi4` a few seconds later (both scripts now ignore the temporary file);
+the game accepts the keys; every `timer_dump` gets a new name (`timer_dump_<guid>.txt`); `gamestate_timer on`
+creates an empty `gametimer_*.tsv` that `off` fills. The first steps came 4 to 5 in-game days after the autosave
+(about 2 s of typing at speed 5). Between `timer_dump` and `timer_restart` the game ran on and about two in-game
+days of timer rows were lost (one dump ended 1936-03-05 23:00, the next began 1936-03-08 02:00), so the autopilot
+now pauses (`gamespeed 0`) before the dump and resumes (`gamespeed 5`) after; checked on the stand-in only.
+
+Before both runs: screen saver off and no automatic lock (a locked screen takes no keys); Windows Update paused for
+a day (a restart would end the run); other heavy programs closed. Keep the window size and camera as they are.
+
+*Test run (about 10 minutes, watch it).*
+
+1. Open two PowerShell windows in the ClauseFree folder. In the first:
 
    ```powershell
-   powershell -ExecutionPolicy Bypass -File oracle\tools\profile_sampler.ps1 -OutDir profile_P1b
+   powershell -ExecutionPolicy Bypass -File oracle\tools\profile_sampler.ps1 -OutDir profile_P1b_test
    ```
 
-   It waits for `hoi4.exe` to appear and stops by itself when the game closes. Leave the window open.
-2. Start a 1936 game, stay paused. Console: `observe`, `gamestate_timer on`, `timer_restart`, `profile`,
-   `gamespeed 5`. Close the console and leave the game alone.
-3. On **1 February 1936**: console `gamespeed 0`, `profile` (stops the profiler and writes the file), `gamespeed 5`.
-4. Every **1 January** after that (1937, 1938, ...): `gamespeed 0`, `timer_dump`, `timer_restart`, `profile`,
-   `gamespeed 5`; and on the following **1 February**: `gamespeed 0`, `profile`, `gamespeed 5`. The day does not
-   have to be exact; a few days late is fine. No screenshots are needed: the files are copied by the sampler.
-5. At the end: `gamespeed 0`, `timer_dump`, `gamestate_timer off`, write down the exact in-game date at the top of
-   the screen, then close the game.
-6. Copy back: the whole `profile_P1b` folder and the final date.
+   In the second:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File oracle\tools\p1b_autopilot.ps1 -OutDir profile_P1b_test -Test
+   ```
+
+   Both wait for the game (the sampler for 10 minutes, the autopilot for 30).
+2. Start the game with no mods; a new 1936 game, any country; stay paused. Console: `observe`,
+   `gamestate_timer on`, `timer_restart`, `profile`, `gamespeed 5`. **Close the console** and do not touch the
+   mouse or keyboard.
+3. Within a few in-game months the autopilot opens the console four times by itself: `profile`; `gamespeed 0`,
+   `timer_dump`, `timer_restart`, `profile`, `gamespeed 5`; `profile`; `gamespeed 0`, `timer_dump`,
+   `gamestate_timer off`. The second window
+   prints a "check ok" line after each and "END" at the end; the game then stands paused.
+4. If nothing happens after three in-game months, or a line says `STOP KEYS` or `SKIP`, note what the screen shows.
+   Close the game (both scripts stop) and send back the `profile_P1b_test` folder.
+
+*Long run (after a good test).* The same, with `-OutDir profile_P1b` in both commands and **without** `-Test` for
+the autopilot. Then leave. At the end the game stands paused on 1 January 1946 (the second window says "END");
+write down the date, close the game, send back the `profile_P1b` folder. If the autopilot stopped early (`STOP KEYS`),
+the sampler's data and the files written until then are still good.
 
 Checks on the result: `timer_dump` files should cover the whole run without gaps; the number of autosaves in
-`autosaves.csv` should match the number of months. If no autosave appeared, autosave does not run in `observe` mode;
-the timer files still give the answer.
+`autosaves.csv` should match the number of months.
