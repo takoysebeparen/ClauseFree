@@ -295,17 +295,22 @@ attacker's attack **and breakthrough** and that all factors multiply. The two re
 (below). The pairs were found with `oracle/tools/find_border_pairs.py <game dir> ENG FRA`, which scans `map/provinces.bmp`, `map/rivers.bmp`, `map/definition.csv` and
 `history/states` for ENG–FRA borders; the plains pair of O2 came out of the same scan, as a check.
 
-| Scenario | OOBs (ENG attacks from → FRA defends in) | Defender's terrain |
-|---|---|---|
-| forest | `CF_ORACLE_O4_FOREST_A` 10764 → `_B` 12719 | forest, no river |
-| hills | `CF_ORACLE_O4_HILLS_A` 4997 → `_B` 7963 | hills, no river |
-| jungle | `CF_ORACLE_O4_JUNGLE_A` 12742 → `_B` 10803 | jungle, no river |
-| desert | `CF_ORACLE_O4_DESERT_A` 8103 → `_B` 4902 | desert (control: no modifier), no river |
-| river | `CF_ORACLE_O4_RIVER_A` 13213 → `_B` 7972 | forest, small river along the whole border |
+| Scenario | OOBs (ENG attacks from → FRA defends in) | Defender's terrain | Where (state files in `history/states`) |
+|---|---|---|---|
+| forest | `CF_ORACLE_O4_FOREST_A` 10764 → `_B` 12719 | forest, no river | Bahr al Ghazal → Equatorial Africa |
+| hills | `CF_ORACLE_O4_HILLS_A` 4997 → `_B` 7963 | hills, no river | Borno → Cameroon |
+| jungle | `CF_ORACLE_O4_JUNGLE_A` 12742 → `_B` 10803 | jungle, no river | British Africa → Ivory Coast |
+| desert | `CF_ORACLE_O4_DESERT_A` 8103 → `_B` 4902 | desert (control: no modifier), no river | North Darfur → B.E.T. |
+| river | `CF_ORACLE_O4_RIVER_A` 13213 → `_B` 7972 | forest, small river along the whole border | Gambia → French Africa (Senegal) |
+
+Checked 2026-12-01 before the run: game revision `0fd124c5`; the installed mod is byte-identical to
+`oracle/mods/clausefree_oracle` (all ten O4 files present); `cargo test --release -p sim --test land_combat_o4 --
+--ignored --nocapture` reproduces the prediction table below.
 
 1. Same setup as O2 (oracle playset, new 1936 game, paused, `disable_weather`). The ten files must be in the installed
    mod before the game starts.
-2. Tooltips first: run `combat_analyzer ENG FRA CF_ORACLE_O4_RIVER_A CF_ORACLE_O4_RIVER_B 1 30`, open the battle and
+2. Tooltips first: run `combat_analyzer ENG FRA CF_ORACLE_O4_RIVER_A CF_ORACLE_O4_RIVER_B 1 30` (as in O2g, the day
+   limit puts a real battle on the map and prints nothing; this one is on the Gambia–Senegal border), open the battle and
    screenshot the attacker's **attack** and **breakthrough** tooltips and the defender's **attack** and **defense**
    (expected on the attacker: lines for terrain −15% and river crossing −30%, on breakthrough too if the wiki is
    right). Note the terrain shown in the battle window.
@@ -364,7 +369,12 @@ The instruments:
 
 Setup: the playset with **no mods at all** (not even the oracle mod), single player, not Ironman. Write down the game
 version, the resolution and graphics preset, and close other heavy programs. Do not move the camera or the window
-during a run: drawing costs time too, and it should stay the same from start to end.
+during a run: drawing costs time too, and it should stay the same from start to end. For a run of many hours set
+Windows' power plan so the computer **never sleeps** (the screen may turn off); a sleep pauses the game and the
+sampler and leaves a hole in the data. The sampler's folder (`profile_*/`) is ignored by git.
+
+Checked 2026-12-01 before P1b: `settings.txt` has `autosave="MONTHLY"`; the sampler's default folders resolve to
+`Documents/Paradox Interactive/Hearts of Iron IV/save games` and `.../logs` on this machine.
 
 **P1a: what the game's own timers print. Done 2026-12-01** (revision `0fd124c5`, Ryzen 5 3600, 6 cores / 12
 threads; Germany played, speed 5, 1 January 12:00 to 31 January 04:00 1936, 712 in-game hours). Console order was:
