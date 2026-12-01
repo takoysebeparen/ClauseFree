@@ -1013,6 +1013,9 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     4. Why the experience gain is 1.528 × `UNIT_EXPERIENCE_PER_COMBAT_HOUR` (measured at hour 655, used as is).
     5. Why the tooltip shows the gained experience level on the attack value (O2h) while the hits do not follow it
        (O2j).
+    6. (O4, revision `0fd124c5`) Terrain lowers the attacker's breakthrough in the tooltip, yet the battle lasts as
+       long as on plains (forest, hills) or longer (jungle +17 h); a small river shortens it by 7%, our model by
+       19%. The attacker's breakthrough matters less for its losses in the original than in the model.
   - **Refuted, do not retry as they stand:** the wiki's literal rules (stats fixed at battle start, damage per hit
     times strength in tenths: score 1.55 and worse); `damage_taken_inverse` variants (damage taken does not depend on
     the target's size when blocked, O2efg); night factor (worsens all variants; none shown in the tooltip);
@@ -1030,7 +1033,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     kept in the repository; rewrite it if a quick check is needed.
 
 ### Terrain and rivers in land combat
-- Status: wiki-only (rule); data verified; oracle O4 prepared, not run
+- Status: oracle-verified for what the game shows and for the defender's losses (O4, 2026-12-01, `0fd124c5`);
+  the duration is not explained (open lead); desert control and plains re-run done (O4b)
 - Source: `common/terrain/00_terrain.txt` (revision `8873ec77`): attacker modifier `units = { attack = ... }` per
   category: forest −0.15, hills −0.25, mountain −0.5, urban −0.3, jungle −0.3, marsh −0.4; plains and desert none.
   `NDefines.NMilitary.RIVER_CROSSING_PENALTY = -0.3`, `RIVER_CROSSING_PENALTY_LARGE = -0.6`; `rivers.bmp` indices
@@ -1046,3 +1050,33 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   river, found by scanning the map files. Predictions in `crates/sim/tests/land_combat_o4.rs`: with the penalty on
   breakthrough too, the battle shortens (forest −7%, hills −12%, jungle −15%, forest and river −19% against plains);
   on attack only, it barely changes (−1 to −2%) and only the defender's loss falls.
+- Oracle O4 result (2026-12-01, revision `0fd124c5`, numbers in `oracle/README.md`):
+  - **What the game shows (verified).** In the forest + small river battle the attacker's soft attack tooltip lists
+    river crossing −30%, terrain −15%, experience −25% and offensive tactic +5%, and shows 36.0 × 46.85% = 16.8; its
+    breakthrough tooltip lists the same river, terrain and experience lines, 18.0 × 44.62% = 8.0. The percentages are
+    the **products** 0.7 × 0.75 × 0.85 × 1.05 = 0.4686 and 0.7 × 0.75 × 0.85 = 0.4463 (cut, not rounded), so the
+    factors multiply, and terrain and river apply to the attacker's breakthrough as the wiki says. The defender's
+    attack and defense show no terrain or river line. No commander on either side, so the bridge tactics of
+    `common/combat_tactics.txt` (`skill > 2` or `> 3`) could not be picked.
+  - **Defender's losses (verified).** Against plains (O2: 662 h, 20.79 organisation, 394 manpower) the defender's
+    organisation loss per hour is ×0.849 (forest), ×0.749 (hills), ×0.698 (jungle), ×0.592 (forest + river), against
+    attack factors 0.85, 0.75, 0.70 and 0.595; manpower follows the same ratios. The attacker's damage output is
+    proportional to the multiplied attack factor.
+  - **Duration (not explained).** Forest 660 h, hills 662 h, jungle 679 h, forest + river 616 h, against plains
+    662 h; the attacker always ends at 59.09–59.10 organisation lost. One battle varies by about 21 h (O2b), so a
+    1000-run mean by about 0.7 h: forest −2 h is at the edge of noise, jungle +17 h and river −46 h (−7%) are real.
+    Neither prediction fits: "attack and breakthrough" (our default) predicted −7%, −12%, −15%, −19%; "attack only"
+    −1%, −1%, −1%, −2%. Terrain alone behaves like "attack only" although the tooltip shows a lower breakthrough; the
+    river shortens the battle by a third of what our model gives it. Our model makes the attacker's losses depend on
+    its breakthrough much more strongly than the original does, at least in this range (13.5 down to 8.0).
+  - **Controls (O4b, verified, `0fd124c5`).** Plains again (`CF_ORACLE_INF6_A/B`): 662 h, defender 20.78
+    organisation, 394 manpower, 39.508 equipment, the same as O2 on `8873ec77`, so the comparison holds across the
+    game update. Desert (British Somaliland → French Somaliland): 662 h, 20.81, 395, 39.559, the same as plains, as
+    the terrain file says (desert has no attacker modifier). The defender's equipment lost follows the attack factor
+    too (0.847, 0.748, 0.716, 0.551 of plains, per battle).
+  - Ours unchanged: `Guesses::terrain_on_breakthrough` stays on, because that is what the game displays; the
+    duration error belongs to the open question of how breakthrough enters the attacker's damage taken (the
+    1-1 and unequal battles are off by 15–25% for an unknown reason too). Combat tuning stops here (project goal,
+    2026-12-01).
+  - The first desert pair (North Darfur → B.E.T.) could not start: both states are `impassable = yes`. The control was
+    re-run as O4b with British Somaliland → French Somaliland.

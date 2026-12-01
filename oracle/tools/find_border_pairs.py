@@ -3,7 +3,8 @@ game's map/definition.csv, map/provinces.bmp, map/rivers.bmp and history/states)
 
 usage: python oracle/tools/find_border_pairs.py <game dir> <TAG_attacker> <TAG_defender>
 Prints pairs (attacker province, defender province, defender terrain, attacker terrain, border pixels, river pixels on
-the border, bunker in either) sorted by defender terrain.
+the border, bunker in either) sorted by defender terrain. Provinces of states marked `impassable = yes` and borders of
+type `impassable` in map/adjacencies.csv are skipped.
 """
 import glob
 import os
@@ -41,7 +42,7 @@ def main():
         color_to_id[(r << 16) | (g << 8) | b] = pid
         terrain[pid] = parts[6]
         kind[pid] = parts[4]
-    owner, bunker = {}, set()
+    owner, bunker, impassable = {}, set(), set()
     for path in glob.glob(os.path.join(game, "history/states/*.txt")):
         text = open(path, encoding="utf-8-sig", errors="replace").read()
         text = re.sub(r"#[^\n]*", "", text)
@@ -49,9 +50,21 @@ def main():
         p = re.search(r"\bprovinces\s*=\s*\{([^}]*)\}", text)
         if not m or not p:
             continue
+        # A state with `impassable = yes` cannot be fought through: combat_analyzer answers "Failed to start combat"
+        # for a pair inside one (observed 2026-12-01, O4 desert pair North Darfur -> B.E.T.).
+        blocked = re.search(r"\bimpassable\s*=\s*yes\b", text) is not None
         for pid in p.group(1).split():
             if pid.isdigit():
                 owner[int(pid)] = m.group(1)
+                if blocked:
+                    impassable.add(int(pid))
+    # Borders listed as `impassable` in map/adjacencies.csv (From;To;Type;...).
+    blocked_borders = set()
+    for line in open(os.path.join(game, "map/adjacencies.csv"), encoding="latin-1"):
+        parts = line.strip().split(";")
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit() and parts[2] == "impassable":
+            blocked_borders.add((int(parts[0]), int(parts[1])))
+            blocked_borders.add((int(parts[1]), int(parts[0])))
         for b in re.finditer(r"\b(\d+)\s*=\s*\{[^{}]*\bbunker\s*=", text):
             bunker.add(int(b.group(1)))
     ids = read_bmp(os.path.join(game, "map/provinces.bmp"))
@@ -69,13 +82,15 @@ def main():
     ]:
         mask = a != b
         for x, y, r in zip(a[mask], b[mask], (ra | rb)[mask]):
-            key = (int(x), int(y))
+            key = (min(int(x), int(y)), max(int(x), int(y)))  # one row per border, whichever side the pixel is on
             c = pairs.setdefault(key, [0, 0])
             c[0] += 1
             c[1] += int(r)
     rows = []
     for (x, y), (n, r) in pairs.items():
         for p, q in [(x, y), (y, x)]:
+            if p in impassable or q in impassable or (p, q) in blocked_borders:
+                continue
             if owner.get(p) == att and owner.get(q) == dfn and kind.get(p) == "land" and kind.get(q) == "land":
                 rows.append((terrain[q], q, p, terrain[p], n, r, p in bunker or q in bunker))
     for t, q, p, tp, n, r, bk in sorted(set(rows)):

@@ -44,7 +44,8 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2h2 | The exact hour each side becomes trained, for equal (INF2–INF2) and unequal (INF6–INF2) divisions | **done**: both sides at exactly 28 Jan 19:00 (hour 655) in both battles; size does not matter |
 | O2i | Does a division's experience raise the damage of its attacks (trained INF6 against green INF6, both ways)? | **done 2026-11-30**: yes; trained attacker 988 h, defender loses 41.19 (both predictions refuted); trained defender 451 h, 14.17 (as predicted) |
 | O2j | Does experience gained in battle raise the attacker's damage? Does the trained attacker's extra resistance grow with its level? | **done 2026-12-01**: gained experience does not raise the attacker's damage; breakthrough tooltip normal (18.0); experienced sides stronger than the model |
-| O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **open**: ten OOBs `CF_ORACLE_O4_*` ready |
+| O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **done 2026-12-01**: tooltips show both on attack and breakthrough, multiplied; the defender's loss follows the attack factor; duration barely moves with terrain, −7% with a river (not explained) |
+| O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 | P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); P1b (long run) open |
@@ -300,7 +301,7 @@ attacker's attack **and breakthrough** and that all factors multiply. The two re
 | forest | `CF_ORACLE_O4_FOREST_A` 10764 → `_B` 12719 | forest, no river | Bahr al Ghazal → Equatorial Africa |
 | hills | `CF_ORACLE_O4_HILLS_A` 4997 → `_B` 7963 | hills, no river | Borno → Cameroon |
 | jungle | `CF_ORACLE_O4_JUNGLE_A` 12742 → `_B` 10803 | jungle, no river | British Africa → Ivory Coast |
-| desert | `CF_ORACLE_O4_DESERT_A` 8103 → `_B` 4902 | desert (control: no modifier), no river | North Darfur → B.E.T. |
+| desert | `CF_ORACLE_O4_DESERT2_A` 10777 → `_B` 8124 | desert (control: no modifier), no river | British Somaliland → French Somaliland |
 | river | `CF_ORACLE_O4_RIVER_A` 13213 → `_B` 7972 | forest, small river along the whole border | Gambia → French Africa (Senegal) |
 
 Checked 2026-12-01 before the run: game revision `0fd124c5`; the installed mod is byte-identical to
@@ -318,7 +319,8 @@ Checked 2026-12-01 before the run: game revision `0fd124c5`; the installed mod i
    - `combat_analyzer ENG FRA CF_ORACLE_O4_FOREST_A CF_ORACLE_O4_FOREST_B 1000`
    - `combat_analyzer ENG FRA CF_ORACLE_O4_HILLS_A CF_ORACLE_O4_HILLS_B 1000`
    - `combat_analyzer ENG FRA CF_ORACLE_O4_JUNGLE_A CF_ORACLE_O4_JUNGLE_B 1000`
-   - `combat_analyzer ENG FRA CF_ORACLE_O4_DESERT_A CF_ORACLE_O4_DESERT_B 1000`
+   - `combat_analyzer ENG FRA CF_ORACLE_O4_DESERT2_A CF_ORACLE_O4_DESERT2_B 1000` (the first run used
+     `CF_ORACLE_O4_DESERT_A/B`, an impassable pair, since removed)
    - `combat_analyzer ENG FRA CF_ORACLE_O4_RIVER_A CF_ORACLE_O4_RIVER_B 1000`
 
 Our predictions (`crates/sim/tests/land_combat_o4.rs`, `Guesses::best_fit`, which gives 697 h / 21.9 on plains
@@ -335,6 +337,50 @@ against the original's 662 h / 20.8, so compare the **change from plains**, not 
 
 The defender wins all of them in both readings; the duration tells the readings apart (the attacker's breakthrough
 decides how fast it is worn down), the defender's loss tells how big the penalty is.
+
+**Result 2026-12-01** (revision `0fd124c5`; screenshots from the maintainer; details and reading in `docs/CANON.md`,
+"Terrain and rivers in land combat").
+
+Tooltips of the river battle (window picture: forest; no commander on either side), shown value = base × product of
+the listed factors, cut to one decimal:
+
+| Side, value | Shown | Base | Factor | Lines |
+|---|---|---|---|---|
+| attacker, soft attack | 16.8 | 36.0 | 46.85% | river crossing −30%, experience −25%, terrain −15%, offensive tactic +5% |
+| attacker, breakthrough | 8.0 | 18.0 | 44.62% | river crossing −30%, experience −25%, terrain −15% |
+| defender, soft attack | 28.3 | 36.0 | 78.75% | experience −25%, defensive tactic +5% |
+| defender, defense | 99.0 | 132.0 | 75.00% | experience −25% |
+
+`combat_analyzer ... 1000` (the attacker lost all 1000 in every battle and always ended at 59.09–59.10 organisation
+lost, 1123–1124 manpower, 112.3–112.6 equipment):
+
+| Battle | Duration | Defender org lost | Defender manpower | Defender equipment |
+|---|---|---|---|---|
+| plains (O2, 1000 runs, revision `8873ec77`) | 662 h | 20.79 | 394 | — |
+| plains (O4b, `CF_ORACLE_INF6_A/B` again, `0fd124c5`) | 27 d 14 h = 662 h | 20.78048 | 394 | 39.508 |
+| desert (O4b, `CF_ORACLE_O4_DESERT2_A/B`) | 27 d 14 h = 662 h | 20.81338 | 395 | 39.559 |
+| forest | 27 d 12 h = 660 h | 17.60446 | 334 | 33.466 |
+| hills | 27 d 14 h = 662 h | 15.56557 | 295 | 29.553 |
+| jungle | 28 d 7 h = 679 h | 14.87945 | 283 | 28.303 |
+| desert | failed: "Failed to start combat, are the oob units not next to eachother?" | | | |
+| forest + small river | 25 d 16 h = 616 h | 11.44683 | 217 | 21.763 |
+
+The battles were matched to the commands by the order they were run; the map behind the console agrees for jungle
+(Accra), river (Banjul) and desert. The desert pair failed because both states, North Darfur and B.E.T., have
+`impassable = yes` in `history/states` (`error.log` shows nothing about it). `find_border_pairs.py` now skips
+impassable states and `impassable` borders of `map/adjacencies.csv`; the new desert pair is `CF_ORACLE_O4_DESERT2_A/B`.
+
+**O4b: the desert control and a plains control on the current revision. Done 2026-12-01.** Same setup as step 3,
+then, one at a time, screenshot after each:
+
+- `combat_analyzer ENG FRA CF_ORACLE_O4_DESERT2_A CF_ORACLE_O4_DESERT2_B 1000`
+- `combat_analyzer ENG FRA CF_ORACLE_INF6_A CF_ORACLE_INF6_B 1000` (O2 again: plains on `0fd124c5`)
+
+Both rows are in the table above (attacker: 59.09471 / 1122 / 112.301 in the desert, 59.09564 / 1123 / 112.39 on
+plains; the map behind the console shows Djibouti and Niamey). Plains on `0fd124c5` repeats O2 (662 h, 20.78 against
+20.79), so the comparison of O4 with O2 holds across the game update; the desert, which has no attacker modifier, is
+the same battle as plains. With the plains equipment loss known, the defender's equipment lost also follows the attack
+factor: 33.466 / 39.508 = 0.847 (forest), 0.748 (hills), 0.716 (jungle), 0.551 (forest + river), per battle.
 
 ### P1: where the original spends its time (milestone M4.5)
 
