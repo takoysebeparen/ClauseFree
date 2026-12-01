@@ -48,7 +48,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
-| P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); P1b (long run) open: autopilot tested on the game (`-Test`), long run next |
+| P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); **P1b run 2026-12-01**: 1936 to February 1944 (power cut), report in `docs/PROFILING.md`; 1944–1946 not measured |
 
 ### O2: `combat_analyzer` output
 
@@ -492,3 +492,9 @@ the sampler's data and the files written until then are still good.
 
 Checks on the result: `timer_dump` files should cover the whole run without gaps; the number of autosaves in
 `autosaves.csv` should match the number of months.
+
+**Long run, 2026-12-01**: from 1 January 1936 until a power cut in February 1944 (64 minutes of wall time). The
+autopilot did every step with its check and never corrected its count; the eight `timer_dump` files are contiguous
+(no hour lost); 97 autosaves for 97 months; nine January profiles. The cut lost the `gamestate_timer` file, the timer
+rows from 2 January 1944 on and the last sample (NUL bytes at the end of the two CSV files). Results:
+`docs/PROFILING.md`, "P1b".

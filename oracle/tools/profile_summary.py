@@ -12,9 +12,20 @@ import os
 import sys
 
 
-def read_csv(path):
+def read_csv(path, numeric=()):
+    """Rows as dicts. NUL bytes are dropped and rows whose `numeric` fields are missing or not numbers are skipped:
+    a power cut during a run left NUL-filled, torn last lines (seen 2026-12-01, P1b)."""
     with open(path, encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
+        text = f.read().replace("\x00", "")
+    rows = []
+    for row in csv.DictReader(text.splitlines()):
+        try:
+            for key in numeric:
+                float(row[key])
+        except (KeyError, TypeError, ValueError):
+            continue
+        rows.append(row)
+    return rows
 
 
 def read_meta(path):
@@ -47,8 +58,8 @@ def main(argv):
     if merge is None:
         merge = 2 * interval
 
-    samples = read_csv(os.path.join(out, "samples.csv"))
-    saves = read_csv(os.path.join(out, "autosaves.csv"))
+    samples = read_csv(os.path.join(out, "samples.csv"), ("t_s", "cpu_s", "top_thread_share", "working_set_mb"))
+    saves = read_csv(os.path.join(out, "autosaves.csv"), ("t_s",))
     if not samples:
         print("no samples")
         return 1
