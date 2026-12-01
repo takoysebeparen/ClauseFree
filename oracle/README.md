@@ -47,7 +47,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **open**: ten OOBs `CF_ORACLE_O4_*` ready |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
-| P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **open**: tools ready (`tools/profile_sampler.ps1`, `tools/profile_summary.py`) |
+| P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); P1b (long run) open |
 
 ### O2: `combat_analyzer` output
 
@@ -334,38 +334,43 @@ decides how fast it is worn down), the defender's loss tells how big the penalty
 ### P1: where the original spends its time (milestone M4.5)
 
 Questions. (a) Does the time to simulate one in-game month grow as the date advances, and by how much? (b) How many
-cores does the game keep busy, and how much of the work sits on one thread? (c) Does the game itself report timings
-per system? Everything here is black-box: operating-system counters for the process, file timestamps, and the
-console's own documented commands. No debugger, no injection, no disassembly.
+cores does the game keep busy, and how much of the work sits on one thread? (c) Which systems take the time?
+Everything here is black-box: operating-system counters for the process, file timestamps, and what the game's own
+documented console commands print and write. No debugger, no injection, no disassembly. The game's timing files name
+the blocks they measure; we use those names only as labels for where time goes, never as a description of how
+anything is computed.
 
 The instruments:
 
-- `tools/profile_sampler.ps1` reads, every 5 s, the CPU time of the process and of each of its threads, its memory,
-  and the timestamp of `save games/autosave*`. With autosave set to **monthly** (the `autosave="MONTHLY"` line in
-  `Documents/Paradox Interactive/Hearts of Iron IV/settings.txt`; it is set on the maintainer's machine), every
-  rewrite marks one in-game month, so the gaps between rewrites are "real seconds per in-game month". Checked
-  2026-12-01 on a stand-in process only (one busy thread shows as 1.0 core and share 1.0; a rewritten file is
-  caught), **not yet on the game**.
-- `tools/profile_summary.py <folder>` prints those gaps with cores busy and the busiest thread's share.
-- The console (`documentation/console_commands_documentation.md`, none marked "not available in release build"):
-  `observe` (play no country, "no longer shows messages or pauses the game"), `gamespeed <0-5>`,
-  `gamestate_timer on/off` ("recording of how long an hour / day / week etc takes to process"), `timer` ("prints out
-  debug timing info"), `timer_dump`, `timer_restart`, `profile on/off/print/clear`. What these print, and where, is
-  unknown: finding out is part of P1a.
+- The console (`documentation/console_commands_documentation.md`; none of these is marked "not available in release
+  build"). What they do was found out in P1a:
+  - `gamestate_timer on` / `off`: on `off` the game writes `logs/gametimer_<date>_<time>.tsv`, one row per in-game
+    hour, day and week with the wall seconds it took, and prints the averages.
+  - `timer_restart`, then later `timer_dump`: writes `logs/timer_dump_<id>.txt`, one row per in-game hour with the
+    milliseconds of the whole tick (`FULL_TICK`) and of each system (`SUPPLY`, `COUNTRIES_PARALLEL`, `AI_ACTORS`,
+    `UNITS`, `COMBAT`, ...). `timer` prints the averages to the console.
+  - `profile` (**no argument**) starts the game's profiler; a second `profile` stops it and writes
+    `logs/profiler.log` (JSON, nested blocks with wall time, calls and thread counts), overwriting the previous one.
+    The documented `profile on` and `profile print` answer "invalid args" on `0fd124c5`. The installation ships a
+    viewer, `tools/profiler_json_visualizer.html`.
+- `tools/timer_summary.py [--by month|year] <timer_dump files>`: milliseconds per in-game hour and each system's share.
+- `tools/profile_tree.py <profiler.log>`: wall time, threads and largest children of each profiled section.
+- `tools/profile_sampler.ps1` reads, every 5 s, the CPU time of `hoi4.exe` and of each of its threads, its memory,
+  and the timestamp of `save games/autosave*` (with monthly autosave each rewrite marks an in-game month). It also
+  copies every new `profiler.log`, `timer_dump_*.txt` and `gametimer_*.tsv` into its output folder, so overwritten
+  profiles are kept. Checked 2026-12-01 on a stand-in process (one busy thread shows as 1.0 core and share 1.0;
+  rewritten files are caught and copied once each), **not yet on the game**.
+- `tools/profile_summary.py <folder>` prints the sampler's data per autosave segment.
 
 Setup: the playset with **no mods at all** (not even the oracle mod), single player, not Ironman. Write down the game
 version, the resolution and graphics preset, and close other heavy programs. Do not move the camera or the window
 during a run: drawing costs time too, and it should stay the same from start to end.
 
-**P1a: what the game's own timers print (about 10 minutes).**
-
-1. Start a 1936 game (any country), stay paused, open the console.
-2. Run `gamestate_timer on`, `timer_restart`, `profile on`, then `gamespeed 5` and close the console.
-3. After about one in-game month: open the console, run `gamespeed 0`, then `timer`, `timer_dump`, `profile print`,
-   `gamestate_timer off`.
-4. Copy back: screenshots of the console after each command, and the list of files in
-   `Documents/Paradox Interactive/Hearts of Iron IV/logs/` with their sizes (the `dir` output is fine); if any file
-   there grew (for example `time.log`, empty on 2026-12-01), send it too.
+**P1a: what the game's own timers print. Done 2026-12-01** (revision `0fd124c5`, Ryzen 5 3600, 6 cores / 12
+threads; Germany played, speed 5, 1 January 12:00 to 31 January 04:00 1936, 712 in-game hours). Console order was:
+`gamestate_timer on`, `timer_restart`, `profile on` (invalid args), `help profile`, `profile`, `gamespeed 5`, one
+month, `gamespeed 0`, `timer`, `timer_dump`, `profile print` (invalid args), `profile`, `gamestate_timer off`.
+Results are in `docs/PROFILING.md`.
 
 **P1b: a long run (as long as you can leave the computer: ideally 1936 to 1946).**
 
@@ -375,13 +380,17 @@ during a run: drawing costs time too, and it should stay the same from start to 
    powershell -ExecutionPolicy Bypass -File oracle\tools\profile_sampler.ps1 -OutDir profile_P1b
    ```
 
-   It waits for `hoi4.exe` to appear and stops by itself when the game closes.
-2. Start a 1936 game, stay paused. Console: `observe`, then `gamespeed 5`. Close the console and leave the game alone.
-3. If P1a showed that `timer` or `profile print` give useful numbers, repeat them every in-game year
-   (`gamespeed 0`, the command, a screenshot, `gamespeed 5`) and write down the date of each.
-4. At the end, before closing the game: write down the exact in-game date shown at the top of the screen.
-5. Copy back: the whole `profile_P1b` folder, the final date, and the screenshots from step 3.
+   It waits for `hoi4.exe` to appear and stops by itself when the game closes. Leave the window open.
+2. Start a 1936 game, stay paused. Console: `observe`, `gamestate_timer on`, `timer_restart`, `profile`,
+   `gamespeed 5`. Close the console and leave the game alone.
+3. On **1 February 1936**: console `gamespeed 0`, `profile` (stops the profiler and writes the file), `gamespeed 5`.
+4. Every **1 January** after that (1937, 1938, ...): `gamespeed 0`, `timer_dump`, `timer_restart`, `profile`,
+   `gamespeed 5`; and on the following **1 February**: `gamespeed 0`, `profile`, `gamespeed 5`. The day does not
+   have to be exact; a few days late is fine. No screenshots are needed: the files are copied by the sampler.
+5. At the end: `gamespeed 0`, `timer_dump`, `gamestate_timer off`, write down the exact in-game date at the top of
+   the screen, then close the game.
+6. Copy back: the whole `profile_P1b` folder and the final date.
 
-Checks on the result: the number of autosaves in `autosaves.csv` should match the number of months between the start
-and the final date. If no autosave appeared at all, autosave does not run in `observe` mode; then P1b is repeated
-playing a country (choose a small one, so the player's own actions are few) instead of `observe`.
+Checks on the result: `timer_dump` files should cover the whole run without gaps; the number of autosaves in
+`autosaves.csv` should match the number of months. If no autosave appeared, autosave does not run in `observe` mode;
+the timer files still give the answer.

@@ -8,11 +8,16 @@
   records every time a file whose name starts with "autosave" is rewritten. Nothing is injected into the game and
   nothing of the game is read except file timestamps: this is the "process counters" half of M4.5.
 
+  It also keeps copies of the timing files the game writes on console commands (see oracle/README.md, P1):
+  logs/profiler.log (rewritten by every `profile` stop), logs/timer_dump_*.txt and logs/gametimer_*.tsv. A file is
+  copied once its time and size stayed the same over two samples, so a file still being written is not copied.
+
   Output, in -OutDir (created if missing):
     samples.csv   one row per sample: seconds since start, CPU seconds used in the interval, cores busy
                   (CPU seconds / wall seconds), share of the busiest thread, memory, threads, handles
     threads.csv   one row per (sample, thread) with non-zero CPU in the interval: thread id, CPU seconds
     autosaves.csv one row per autosave rewrite: seconds since start, file name, size
+    game_logs\   copies of the game's timing files, named <seconds since start>_<original name>
     meta.txt      what was measured, on which machine
 
   Stop with Ctrl+C or by closing the game; the script ends when the process exits.
@@ -31,6 +36,7 @@ param(
     [double]$IntervalSeconds = 5,
     [string]$OutDir = "profile_out",
     [string]$SaveDir = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Paradox Interactive\Hearts of Iron IV\save games"),
+    [string]$LogDir = (Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Paradox Interactive\Hearts of Iron IV\logs"),
     [int]$WaitForProcessSeconds = 600
 )
 
@@ -43,6 +49,8 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $samplesPath = Join-Path $OutDir "samples.csv"
 $threadsPath = Join-Path $OutDir "threads.csv"
 $savesPath = Join-Path $OutDir "autosaves.csv"
+$copyDir = Join-Path $OutDir "game_logs"
+New-Item -ItemType Directory -Force -Path $copyDir | Out-Null
 
 # Wait for the process.
 $proc = $null
@@ -66,6 +74,7 @@ $meta = @(
     "pid=$($proc.Id)",
     "interval_seconds=$IntervalSeconds",
     "save_dir=$SaveDir",
+    "log_dir=$LogDir",
     "started_utc=$((Get-Date).ToUniversalTime().ToString('o'))",
     "cpu=$($cpu.Name.Trim())",
     "physical_cores=$($cpu.NumberOfCores)",
@@ -95,6 +104,23 @@ function Get-AutosaveTimes {
     }
     return $times
 }
+
+function Get-TimingFiles {
+    $files = @{}
+    if (Test-Path -LiteralPath $LogDir) {
+        foreach ($pattern in @("profiler.log", "timer_dump_*.txt", "gametimer_*.tsv")) {
+            foreach ($f in Get-ChildItem -LiteralPath $LogDir -File -Filter $pattern) {
+                $files[$f.Name] = "$($f.LastWriteTimeUtc.Ticks)/$($f.Length)"
+            }
+        }
+    }
+    return $files
+}
+
+# Name -> "ticks/size" already copied (files present at start count as copied: they belong to earlier runs),
+# and name -> "ticks/size" seen in the previous sample (to wait until a file stops changing).
+$copiedLogs = Get-TimingFiles
+$seenLogs = @{} + $copiedLogs
 
 $clock = [System.Diagnostics.Stopwatch]::StartNew()
 $proc.Refresh()
@@ -146,6 +172,24 @@ while ($true) {
             Write-Host "$(Format-Num $t 0) s: $name rewritten"
         }
     }
+
+    $logsNow = Get-TimingFiles
+    foreach ($name in ($logsNow.Keys | Sort-Object)) {
+        $stamp = $logsNow[$name]
+        $stable = $seenLogs.ContainsKey($name) -and ($seenLogs[$name] -eq $stamp)
+        $new = (-not $copiedLogs.ContainsKey($name)) -or ($copiedLogs[$name] -ne $stamp)
+        if ($stable -and $new) {
+            $target = Join-Path $copyDir "$(Format-Num $t 0)_$name"
+            try {
+                Copy-Item -LiteralPath (Join-Path $LogDir $name) -Destination $target
+                $copiedLogs[$name] = $stamp
+                Write-Host "$(Format-Num $t 0) s: copied $name"
+            } catch {
+                Write-Host "$(Format-Num $t 0) s: $name busy, will retry"
+            }
+        }
+    }
+    $seenLogs = $logsNow
 
     $prevT = $t
     $prevCpu = $cpuNow
