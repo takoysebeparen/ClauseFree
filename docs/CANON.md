@@ -116,10 +116,13 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Ours: the first is used and the rest are reported as `Duplicate`. Which one the original uses is unmeasured.
 
 ### Country colours
-- Status: open question
+- Status: guess (to be checked against screenshots of the original, `docs/M6_MAP.md` step 3)
 - Source: a colour exists both in the country file (`color`) and in `common/countries/colors.txt` (`color`,
   `color_ui`).
-- Ours: all three are stored; which one the map uses is decided (and verified) by the renderer.
+- Ours: all three are stored. The political map (`render::colors::political_color`) uses `color` from `colors.txt`,
+  else the country file's `color`. `hsv { h s v }` is converted with the standard HSV model (components 0..1,
+  hue in sixths of a turn); the game's own conversion is not documented. At the 1936 start every state owner has a
+  colour (checked by `crates/render/tests/political.rs`).
 
 ### Sub-unit stats are modifiers on top of equipment
 - Status: wiki-only

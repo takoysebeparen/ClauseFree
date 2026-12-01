@@ -22,7 +22,7 @@ use data::provinces::{Provinces, map_file};
 use vfs::{Vfs, VfsError};
 
 pub use bmp::{Bitmap, BmpError};
-pub use provinces::{Border, PixelBox, ProvinceExtent, ProvinceMap, UnknownColor};
+pub use provinces::{Border, NO_PROVINCE, PixelBox, ProvinceExtent, ProvinceMap, UnknownColor};
 pub use raster::Raster;
 
 #[derive(Debug)]

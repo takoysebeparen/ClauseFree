@@ -64,6 +64,22 @@ cities, units), `interface/` map-mode sprites.
    country colour (start date ownership from `data`), sea and lakes in a plain colour for now, province / state /
    country borders, camera pan and zoom, horizontal wrap if confirmed. This is the first thing a player sees and the
    base for all other layers. Not yet compared with the original.
+   **Done 2026-12-01** (`crates/render`, `crates/app`, binary `clausefree`). The map is painted on the CPU
+   (`render::paint`, headless and tested) and shown as one sprite in a Bevy 0.20 window: wheel zooms at the cursor
+   (closest zoom 16 screen pixels per map pixel, furthest = whole map), left/middle drag and arrows/WASD pan, Escape
+   quits. No horizontal wrap (not confirmed yet). Ownership is the undated state history (`sim::World`); at the 1936
+   start 10 154 of 10 155 land provinces have an owner (the exception is placeholder province 0), no province is in
+   two states. Sea, lake, unowned land and border colours are **placeholders** (`render::PoliticalStyle`); borders
+   are one map pixel wide, so they look blocky when magnified (smooth borders are step 6).
+   Automation: `tools/map_screenshots.ps1` builds the binary, exports the full map (`--export`) and takes the
+   window screenshots below (`--screenshot`, the window closes itself), into `target/m6/`. Checked by eye on the
+   1936 start: country shapes and colours as expected (e.g. Germany with East Prussia, Czechoslovakia, Poland).
+
+   | View | Arguments (window 1600 × 900) |
+   |---|---|
+   | `world` | none (whole map fits) |
+   | `europe_x2` | `--focus 6377 --scale 0.5` |
+   | `europe_x8` | `--focus 6377 --scale 0.125` |
 3. **Oracle procedure for screenshots (O-M1).** Find a repeatable way to place the original's camera (candidates:
    `goto_province`, `debug_lockcamera`, `cameraclamp`, `debug_zoom`; camera defines in `00_graphics.lua`). Take the
    reference set: about 5 places × 3 zoom levels (closest, middle, furthest) × 2 map modes (terrain, political).

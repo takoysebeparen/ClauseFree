@@ -25,6 +25,16 @@ This is the same idea as [OpenMW](https://openmw.org) for *Morrowind*.
 | `legacy/` | The frozen prototype (tag `skeleton-v0`). A reference and a source of ideas, **not** the foundation. Parts are extracted into new crates as they are rewritten. |
 | `crates/` | The new engine, one crate per layer (created as milestones are reached). |
 
+## Map view (developer build)
+
+```bash
+cargo run -p app --release                                   # window: wheel zooms, drag or arrows pan, Esc quits
+cargo run -p app --release -- --screenshot shot.png          # take a screenshot and close
+cargo run -p app --release -- --focus 6377 --scale 0.5       # start on a province, magnified twice
+```
+
+`tools/map_screenshots.ps1` takes the standard set of screenshots into `target/m6/` (see `docs/M6_MAP.md`).
+
 ## Building the legacy prototype
 
 ```bash

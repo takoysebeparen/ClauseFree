@@ -10,8 +10,8 @@ use data::provinces::{ProvinceId, Provinces};
 
 use crate::raster::Raster;
 
-/// Value stored for a pixel whose colour belongs to no province.
-const NO_PROVINCE: u32 = u32::MAX;
+/// Value stored in [`ProvinceMap::ids`] for a pixel whose colour belongs to no province.
+pub const NO_PROVINCE: u32 = u32::MAX;
 
 /// Inclusive pixel bounding box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +125,12 @@ impl ProvinceMap {
 
     pub fn height(&self) -> u32 {
         self.ids.height()
+    }
+
+    /// The raw grid: the province id number of every pixel, or [`NO_PROVINCE`]. For fast whole-map passes; use
+    /// [`ProvinceMap::province_at`] for single lookups.
+    pub fn ids(&self) -> &Raster<u32> {
+        &self.ids
     }
 
     /// Province at column `x`, row `y` (from the top); `None` outside the map or on an unknown colour.

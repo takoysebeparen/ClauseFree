@@ -1,0 +1,16 @@
+[package]
+name = "render"
+description = "Map views built from the world state: political colouring and borders, painted on the CPU"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+common = { path = "../common" }
+data = { path = "../data" }
+map = { path = "../map" }
+sim = { path = "../sim" }
+png = "0.18"
+
+[dev-dependencies]
+vfs = { path = "../vfs" }

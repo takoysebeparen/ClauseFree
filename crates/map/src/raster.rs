@@ -15,6 +15,17 @@ impl<T> Raster<T> {
         (data.len() == expected).then_some(Raster { width, height, data })
     }
 
+    /// A grid with `f(x, y)` at every cell, rows from the top.
+    pub fn from_fn(width: u32, height: u32, mut f: impl FnMut(u32, u32) -> T) -> Self {
+        let mut data = Vec::with_capacity(width as usize * height as usize);
+        for y in 0..height {
+            for x in 0..width {
+                data.push(f(x, y));
+            }
+        }
+        Raster { width, height, data }
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }

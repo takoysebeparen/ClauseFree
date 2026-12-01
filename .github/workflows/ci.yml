@@ -5,6 +5,8 @@
 # game files skip themselves because HOI4_DIR is not set here.
 #
 # `legacy/` (the frozen Bevy prototype) is not built: it needs system graphics/audio libraries and is not maintained.
+# `app` (the Bevy window) is not built either, for the same reason; everything it shows is computed and tested in
+# `map` and `render`, which are headless.
 
 name: CI
 
@@ -14,7 +16,7 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  CRATES: -p clausewitz -p common -p data -p sim -p vfs
+  CRATES: -p clausewitz -p common -p data -p map -p render -p sim -p vfs
 
 jobs:
   test:

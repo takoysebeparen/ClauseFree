@@ -1,0 +1,18 @@
+[package]
+name = "app"
+description = "The ClauseFree window: map view on Bevy (developer build; not the game interface yet)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "clausefree"
+path = "src/main.rs"
+
+[dependencies]
+data = { path = "../data" }
+map = { path = "../map" }
+render = { path = "../render" }
+sim = { path = "../sim" }
+vfs = { path = "../vfs" }
+bevy = { version = "0.20.1", default-features = false, features = ["2d"] }
