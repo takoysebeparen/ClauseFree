@@ -141,7 +141,8 @@ impl ProvinceMap {
     /// Borders inside the image, sorted by `(a, b)`.
     ///
     /// Only pixels next to each other horizontally or vertically count; pixels of unknown colour border nothing.
-    /// Whether the map wraps from the right edge to the left is not decided here: see [`ProvinceMap::seam_borders`].
+    /// The map wraps east-west on screen (oracle M1); the borders across that seam are in
+    /// [`ProvinceMap::seam_borders`].
     pub fn borders(&self) -> Vec<Border> {
         let mut counts: HashMap<(u32, u32), u32> = HashMap::new();
         let (w, h) = (self.width(), self.height());
@@ -162,7 +163,8 @@ impl ProvinceMap {
     }
 
     /// Borders between the last column and the first, as if the map wrapped around horizontally, sorted by
-    /// `(a, b)`. Kept apart from [`ProvinceMap::borders`] until the wrap is confirmed in the original.
+    /// `(a, b)`. The map wraps east-west on screen (oracle M1, `docs/CANON.md`); these pairs are still kept apart from
+    /// [`ProvinceMap::borders`] because whether the game treats them as adjacent (movement, supply) is not measured.
     pub fn seam_borders(&self) -> Vec<Border> {
         let mut counts: HashMap<(u32, u32), u32> = HashMap::new();
         let w = self.width();

@@ -2,7 +2,7 @@
 //! and 5).
 //!
 //! A developer build, not the game interface. Controls: mouse wheel zooms at the cursor, left or middle mouse button
-//! drags the map, arrow keys / WASD pan, M switches the view, Escape quits. `--screenshot` and `--export` run without a person at the
+//! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Escape quits. `--screenshot` and `--export` run without a person at the
 //! keyboard (see `view::USAGE`).
 
 mod view;
@@ -115,6 +115,10 @@ struct MapView {
     start_center: (f32, f32),
 }
 
+/// One of the side-by-side copies of the map sprite (`view::MAP_COPY_OFFSETS`).
+#[derive(Component)]
+struct MapCopy;
+
 /// The painted views: images until the first frame, then handles.
 #[derive(Resource)]
 struct MapTextures {
@@ -201,7 +205,14 @@ fn setup(
     textures.handles = pending.into_iter().map(|(mode, image)| (mode, images.add(image))).collect();
     let shown = textures.shown;
     if let Some((_, handle)) = textures.handles.iter().find(|(m, _)| *m == shown) {
-        commands.spawn(Sprite::from_image(handle.clone()));
+        // The map wraps east-west: copies to the left and right fill the view past either edge.
+        for offset in view::MAP_COPY_OFFSETS {
+            commands.spawn((
+                MapCopy,
+                Sprite::from_image(handle.clone()),
+                Transform::from_xyz(offset * view.size.0 as f32, 0.0, 0.0),
+            ));
+        }
     }
     let win = window_size(&window);
     let scale = view::clamp_scale(view.options.scale.unwrap_or(f32::INFINITY), view.size, win);
@@ -280,13 +291,19 @@ fn pan(
     transform.translation = Vec3::new(x, y, transform.translation.z);
 }
 
-fn switch_mode(keys: Res<ButtonInput<KeyCode>>, mut textures: ResMut<MapTextures>, mut sprite: Single<&mut Sprite>) {
+fn switch_mode(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut textures: ResMut<MapTextures>,
+    mut sprites: Query<&mut Sprite, With<MapCopy>>,
+) {
     if !keys.just_pressed(KeyCode::KeyM) {
         return;
     }
     let next = textures.shown.next();
     if let Some((_, handle)) = textures.handles.iter().find(|(m, _)| *m == next) {
-        sprite.image = handle.clone();
+        for mut sprite in &mut sprites {
+            sprite.image = handle.clone();
+        }
         textures.shown = next;
     }
 }

@@ -40,6 +40,30 @@ fn border_kinds() {
     assert!(BorderKind::Country < BorderKind::State && BorderKind::State < BorderKind::Province);
 }
 
+/// The map wraps east-west, so a border between the last column and the first is drawn on the last column.
+#[test]
+fn borders_cross_the_east_west_seam() {
+    let mut report = data::report::Report::default();
+    let csv = "0;0;0;0;land;false;unknown;0\n1;10;0;0;land;false;plains;1\n2;20;0;0;sea;true;ocean;0\n";
+    let provinces = data::provinces::parse_definitions(
+        &data::source::Source::from_text("map/definition.csv", csv.to_string()),
+        &mut report,
+    );
+    let (land, sea) = ([10, 0, 0], [20, 0, 0]);
+    // land sea sea | (wraps to) land
+    let pixels = Raster::from_vec(3, 1, vec![land, sea, sea]).expect("size");
+    let map = ProvinceMap::build(&pixels, &provinces);
+    let mut layout = PoliticalLayout::default();
+    layout.classes.insert(ProvinceId(1), ProvinceClass::Land { state: None, owner: None });
+    layout.classes.insert(ProvinceId(2), ProvinceClass::Water { lake: false });
+    let style = PoliticalStyle::default();
+    let image = render::paint(&map, &layout, &Database::default(), &style);
+    let rgb = |x: u32| image.get(x, 0).map(|p| [p[0], p[1], p[2]]);
+    assert_eq!(rgb(0), Some(style.country_border), "land next to sea on its right");
+    assert_eq!(rgb(1), Some(style.sea), "sea next to sea");
+    assert_eq!(rgb(2), Some(style.country_border), "sea next to the land of column 0 across the seam");
+}
+
 #[test]
 fn downscale_averages_blocks() {
     let image = Raster::from_vec(3, 1, vec![[0, 0, 0, 255], [100, 100, 100, 255], [7, 7, 7, 255]]).expect("size");

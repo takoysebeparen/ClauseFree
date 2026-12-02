@@ -185,12 +185,15 @@ impl Gamma {
     }
 }
 
-/// Bilinear sample of an image at a position given as a fraction of its size (0..1 across), clamped at the edges.
+/// Bilinear sample of an image at a position given as a fraction of its size (0..1 across). It wraps around
+/// east-west, as the map does (oracle M1), and is clamped at the top and bottom edges.
 fn sample(img: &dds::Image, u: f32, v: f32) -> [f32; 4] {
-    let x = (u * img.width as f32 - 0.5).clamp(0.0, (img.width - 1) as f32);
-    let y = (v * img.height as f32 - 0.5).clamp(0.0, (img.height - 1) as f32);
-    let (x0, y0) = (x.floor() as u32, y.floor() as u32);
-    let (x1, y1) = ((x0 + 1).min(img.width - 1), (y0 + 1).min(img.height - 1));
+    let width = img.width.max(1);
+    // Texel space, shifted so that integer positions are texel centres; may be -0.5 at the left edge.
+    let x = (u * width as f32 - 0.5).rem_euclid(width as f32);
+    let y = (v * img.height as f32 - 0.5).clamp(0.0, img.height.saturating_sub(1) as f32);
+    let (x0, y0) = ((x.floor() as u32).min(width - 1), y.floor() as u32);
+    let (x1, y1) = ((x0 + 1) % width, (y0 + 1).min(img.height.saturating_sub(1)));
     let (fx, fy) = (x - x0 as f32, y - y0 as f32);
     let p = |x, y| img.get(x, y).unwrap_or([0, 0, 0, 255]).map(f32::from);
     let (a, b, c, d) = (p(x0, y0), p(x1, y0), p(x0, y1), p(x1, y1));
@@ -312,4 +315,25 @@ fn normal_at(normals: &Raster<[u8; 3]>, u: f32, v: f32) -> [f32; 3] {
     let [r, g, b] = normals.get(x, y).copied().unwrap_or([128, 128, 255]);
     let c = |c: u8| f32::from(c) / 255.0 - 0.5;
     normalize([c(r), c(b), c(g)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampling_wraps_east_west_and_clamps_north_south() {
+        // Two texels across: black, white; one row.
+        let img = dds::Image { width: 2, height: 1, pixels: vec![[0, 0, 0, 255], [255, 255, 255, 255]] };
+        let red = |u: f32, v: f32| sample(&img, u, v)[0];
+        assert_eq!(red(0.25, 0.5), 0.0, "centre of the first texel");
+        assert_eq!(red(0.75, 0.5), 1.0, "centre of the last texel");
+        // The left and right edges lie halfway between the last texel and the first: a mix of both.
+        assert_eq!(red(0.0, 0.5), 0.5);
+        assert_eq!(red(1.0, 0.5), 0.5);
+        assert_eq!(red(0.125, 0.5), 0.25);
+        // North-south there is no wrap.
+        assert_eq!(red(0.25, -3.0), 0.0);
+        assert_eq!(red(0.25, 3.0), 0.0);
+    }
 }

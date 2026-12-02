@@ -67,7 +67,7 @@ cities, units), `interface/` map-mode sprites.
    **Done 2026-12-01** (`crates/render`, `crates/app`, binary `clausefree`). The map is painted on the CPU
    (`render::paint`, headless and tested) and shown as one sprite in a Bevy 0.20 window: wheel zooms at the cursor
    (closest zoom 16 screen pixels per map pixel, furthest = whole map), left/middle drag and arrows/WASD pan, Escape
-   quits. No horizontal wrap (not confirmed yet). Ownership is the undated state history (`sim::World`); at the 1936
+   quits. Horizontal wrap added 2026-12-02, after oracle M1 confirmed it (see step 3). Ownership is the undated state history (`sim::World`); at the 1936
    start 10 154 of 10 155 land provinces have an owner (the exception is placeholder province 0), no province is in
    two states. Sea, lake, unowned land and border colours are **placeholders** (`render::PoliticalStyle`); borders
    are one map pixel wide, so they look blocky when magnified (smooth borders are step 6).
@@ -80,6 +80,7 @@ cities, units), `interface/` map-mode sprites.
    | `world` | none (whole map fits) |
    | `europe_x2` | `--focus 6377 --scale 0.5` |
    | `europe_x8` | `--focus 6377 --scale 0.125` |
+   | `dateline` | `--focus 1135 --scale 1` (the east-west seam; compare `wrap_dateline_terrain.png`) |
 3. **Oracle procedure for screenshots (O-M1).** Find a repeatable way to place the original's camera (candidates:
    `goto_province`, `debug_lockcamera`, `cameraclamp`, `debug_zoom`; camera defines in `00_graphics.lua`). Take the
    reference set: about 5 places × 3 zoom levels (closest, middle, furthest) × 2 map modes (terrain, political).
@@ -87,6 +88,15 @@ cities, units), `interface/` map-mode sprites.
    wheel steps counted from fully zoomed out and `goto_province` give a repeatable camera. Findings that change the
    plan:
    - The map **wraps** east-west (Kamchatka and Alaska side by side). Our renderer must wrap too.
+     **Done 2026-12-02**: the window draws three copies of the map side by side and keeps the camera centre
+     within one map width (`app::view::wrap_x`), so panning never ends east or west; north-south the view stays
+     on the map. Fully zoomed out the map width fills the window, as in the original (before: the whole map fitted,
+     which on a wide window left the sides black). The political painter draws borders across the seam (last
+     column against the first) and the terrain painter samples the colour maps around it. Checked by eye on
+     window screenshots at province 1135 (`dateline` view, both modes, scale 1 and 0.125): Kamchatka and Alaska
+     side by side, no line or gap at the seam. Panning across the seam with the mouse or keys in a live window
+     was **not** checked by eye (same camera code as the screenshots, covered by unit tests only). Not copied:
+     the straight north-south line the original shows in the sea at the seam.
    - The original's **terrain map mode is not a bare terrain map**: country colours stay on top except at the closest
      zooms, where both modes fade the colour out. Our `--mode terrain` (no political colour) therefore has no
      counterpart in the original; it is the layer under the overlay. The comparison pairs should be political

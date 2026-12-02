@@ -33,7 +33,9 @@ $modes = @("terrain", "political")
 $views = @(
     @("world", @()),
     @("europe_x2", @("--focus", "6377", "--scale", "0.5")),
-    @("europe_x8", @("--focus", "6377", "--scale", "0.125"))
+    @("europe_x8", @("--focus", "6377", "--scale", "0.125")),
+    # Province 1135, the westernmost land of provinces.bmp: the east-west seam (Kamchatka | Alaska).
+    @("dateline", @("--focus", "1135", "--scale", "1"))
 )
 
 $failed = 0

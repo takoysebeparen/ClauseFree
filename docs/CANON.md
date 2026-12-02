@@ -1135,6 +1135,7 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     and show 3D cities, buildings, trains and soldiers.
   - `goto_province <id>` glides the camera to the province (slowly at close zoom), leaves it selected (yellow
     outline, state in white) and is cancelled by moving the mouse.
-- Ours: no wrap-around yet (`render`), straight-down camera, no frame, no day-night shading; `--mode terrain` has no
-  political colour at all. To be changed under M6.
+- Ours: wraps east-west and, fully zoomed out, fills the window width (`app`, 2026-12-02; no line at the seam);
+  straight-down camera, no frame, no day-night shading; `--mode terrain` has no political colour at all. To be
+  changed under M6.
 - Test: oracle M1

@@ -93,29 +93,45 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, Str
     Ok(o)
 }
 
-/// Scale (map pixels per screen pixel) at which the whole map fits in the window.
+/// Furthest zoom (map pixels per screen pixel): the map width fills the window, as in the original fully zoomed out
+/// (oracle M1, `docs/CANON.md`, "Map camera, wrap-around and map modes"). The view is then never wider than the
+/// map, so the three copies of the map drawn side by side ([`MAP_COPY_OFFSETS`]) always cover it.
 pub fn fit_scale(map: (u32, u32), window: (f32, f32)) -> f32 {
-    let (w, h) = (window.0.max(1.0), window.1.max(1.0));
-    (map.0 as f32 / w).max(map.1 as f32 / h).max(1.0 / MAX_MAGNIFICATION)
+    (map.0 as f32 / window.0.max(1.0)).max(1.0 / MAX_MAGNIFICATION)
 }
 
-/// Keeps the scale between the closest zoom and "whole map fits".
+/// Keeps the scale between the closest zoom and the furthest ([`fit_scale`]).
 pub fn clamp_scale(scale: f32, map: (u32, u32), window: (f32, f32)) -> f32 {
     let lo = 1.0 / MAX_MAGNIFICATION;
     let hi = fit_scale(map, window).max(lo);
     if scale.is_finite() { scale.clamp(lo, hi) } else { hi }
 }
 
-/// Keeps the camera centre (world units, origin at the map centre, y up) so that the view does not leave the map;
-/// if the view is wider (or taller) than the map, the map is centred. The map does not wrap around: whether the
-/// original wraps is still to be observed (`docs/M6_MAP.md`).
+/// Horizontal positions, in map widths, of the copies of the map drawn side by side for the east-west wrap.
+pub const MAP_COPY_OFFSETS: [f32; 3] = [-1.0, 0.0, 1.0];
+
+/// Brings a horizontal world position into the map's own span `[-width / 2, width / 2]`, moving it by whole map
+/// widths (the map wraps east-west; oracle M1).
+pub fn wrap_x(x: f32, map_width: u32) -> f32 {
+    let w = map_width as f32;
+    if !(x.is_finite() && w > 0.0) {
+        return 0.0;
+    }
+    (x + w / 2.0).rem_euclid(w) - w / 2.0
+}
+
+/// Normalises the camera centre (world units, origin at the map centre, y up). East-west the map wraps around, so
+/// the centre is only brought back into the map's span ([`wrap_x`]); north-south the view is kept on the map, and if
+/// it is taller than the map the map is centred.
 pub fn clamp_center(center: (f32, f32), scale: f32, map: (u32, u32), window: (f32, f32)) -> (f32, f32) {
-    let axis = |c: f32, map_len: u32, win_len: f32| {
-        let half_map = map_len as f32 / 2.0;
-        let half_view = win_len * scale / 2.0;
-        if half_view >= half_map { 0.0 } else { c.clamp(-half_map + half_view, half_map - half_view) }
+    let half_map = map.1 as f32 / 2.0;
+    let half_view = window.1 * scale / 2.0;
+    let y = if half_view >= half_map || !center.1.is_finite() {
+        0.0
+    } else {
+        center.1.clamp(-half_map + half_view, half_map - half_view)
     };
-    (axis(center.0, map.0, window.0), axis(center.1, map.1, window.1))
+    (wrap_x(center.0, map.0), y)
 }
 
 /// World position (origin at the map centre, y up) of the centre of map pixel `(x, y)` (origin top-left, y down).
@@ -168,12 +184,36 @@ mod tests {
         assert_eq!(clamp_scale(100.0, map, win), 5632.0 / 1600.0);
         assert_eq!(clamp_scale(0.001, map, win), 1.0 / MAX_MAGNIFICATION);
         assert_eq!(clamp_scale(f32::NAN, map, win), 5632.0 / 1600.0);
-        // At scale 1 the view is 1600 × 900: x stays within ±(2816 − 800), y within ±(1024 − 450).
-        assert_eq!(clamp_center((10_000.0, -10_000.0), 1.0, map, win), (2016.0, -574.0));
+        // Fully out, the map width fills the window whatever its shape; the view is never wider than the map.
+        assert_eq!(fit_scale(map, (1000.0, 2000.0)), 5.632);
+        assert_eq!(fit_scale(map, (5632.0, 500.0)), 1.0);
+        assert_eq!(fit_scale(map, (1_000_000.0, 10.0)), 1.0 / MAX_MAGNIFICATION);
+        // At scale 1 the view is 1600 × 900: y stays within ±(1024 − 450); x wraps by whole map widths.
+        assert_eq!(clamp_center((10_000.0, -10_000.0), 1.0, map, win), (10_000.0 - 2.0 * 5632.0, -574.0));
         assert_eq!(clamp_center((5.0, 5.0), 1.0, map, win), (5.0, 5.0));
-        // Whole map in view: centred.
-        assert_eq!(clamp_center((500.0, 500.0), 4.0, map, win), (0.0, 0.0));
+        assert_eq!(clamp_center((2816.0 + 10.0, 0.0), 1.0, map, win), (-2816.0 + 10.0, 0.0));
+        assert_eq!(clamp_center((-2816.0 - 10.0, 0.0), 1.0, map, win), (2816.0 - 10.0, 0.0));
+        // Map shorter than the view: centred north-south, east-west kept.
+        assert_eq!(clamp_center((500.0, 500.0), 4.0, map, win), (500.0, 0.0));
+        assert_eq!(clamp_center((f32::NAN, f32::INFINITY), 1.0, map, win), (0.0, 0.0));
         assert_eq!(pixel_to_world(0.0, 0.0, map), (-2815.5, 1023.5));
         assert_eq!(pixel_to_world(5631.0, 2047.0, map), (2815.5, -1023.5));
+    }
+
+    #[test]
+    fn wrap_keeps_positions_inside_the_map_span() {
+        let w = 5632;
+        assert_eq!(wrap_x(0.0, w), 0.0);
+        assert_eq!(wrap_x(2815.5, w), 2815.5);
+        assert_eq!(wrap_x(2816.5, w), -2815.5, "just past the east edge is the west edge");
+        assert_eq!(wrap_x(-2816.5, w), 2815.5);
+        assert_eq!(wrap_x(3.0 * 5632.0 + 1.0, w), 1.0);
+        assert_eq!(wrap_x(f32::NAN, w), 0.0);
+        assert_eq!(wrap_x(7.0, 0), 0.0);
+        for x in [-100_000.0f32, -2816.0, -1.0, 0.25, 2816.0, 99_999.0] {
+            let wrapped = wrap_x(x, w);
+            assert!((-2816.0..=2816.0).contains(&wrapped), "{x} -> {wrapped}");
+            assert_eq!((x - wrapped).rem_euclid(5632.0), 0.0, "{x} moved by whole map widths");
+        }
     }
 }

@@ -134,7 +134,8 @@ fn shade(c: [u8; 3], factor: u16) -> [u8; 3] {
 /// Paints the political map: one RGBA pixel per pixel of the province map (alpha always 255).
 ///
 /// A pixel is drawn as a border when its right or lower neighbour belongs to a province with a border between
-/// them ([`PoliticalLayout::border`]), so each border is one pixel wide. The strongest kind wins.
+/// them ([`PoliticalLayout::border`]), so each border is one pixel wide. The strongest kind wins. The map wraps
+/// east-west (oracle M1, `docs/CANON.md`), so the right neighbour of the last column is the first column.
 pub fn paint(map: &ProvinceMap, layout: &PoliticalLayout, db: &Database, style: &PoliticalStyle) -> Raster<[u8; 4]> {
     // Dense per-province lookups (read-only; never iterated).
     let mut fill: HashMap<u32, [u8; 3]> = HashMap::new();
@@ -160,10 +161,12 @@ pub fn paint(map: &ProvinceMap, layout: &PoliticalLayout, db: &Database, style: 
         PoliticalLayout::border(*class.get(&p)?, *class.get(&q)?)
     };
 
-    Raster::from_fn(ids.width(), ids.height(), |x, y| {
+    let width = ids.width();
+    Raster::from_fn(width, ids.height(), |x, y| {
         let id = ids.get(x, y).copied().unwrap_or(NO_PROVINCE);
         let base = fill.get(&id).copied().unwrap_or(style.unowned);
-        let right = x.checked_add(1).and_then(|x1| ids.get(x1, y)).and_then(|&q| border_between(id, q));
+        let x_right = if x + 1 >= width { 0 } else { x + 1 };
+        let right = ids.get(x_right, y).and_then(|&q| border_between(id, q));
         let down = y.checked_add(1).and_then(|y1| ids.get(x, y1)).and_then(|&q| border_between(id, q));
         let rgb = match right.into_iter().chain(down).min() {
             Some(BorderKind::Country) => style.country_border,
