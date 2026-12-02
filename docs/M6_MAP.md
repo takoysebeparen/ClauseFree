@@ -120,6 +120,15 @@ cities, units), `interface/` map-mode sprites.
    and far zoom. Close up (×8) it is blocky: the original samples the full-resolution atlas per screen pixel and
    blends neighbouring tiles, which needs a GPU shader (next). Not yet: rivers, snow/mud, water surface effects, lighting as in the game.
    Screenshots: `tools/map_screenshots.ps1` now takes every view in both modes (`terrain_*`, `political_*`).
+   **Country colours over the terrain, 2026-12-02** (`render::overlay`, `clausefree --mode overlay`, now the
+   default view; M cycles overlay → terrain → political). As the original: the owner's colour is full on the
+   country's edge and coasts and fades over a band of 5 to 6 map pixels to 0.4 inside (the value with the camera
+   at its highest), distances by an exact Euclidean distance transform that wraps east-west. Numbers from
+   `NGraphics.GRADIENT_BORDERS_*` and the gradient border constants of the shaders; the guesses (country size,
+   linear fade, one zoom level) are in `CANON.md`, "Country colours over the terrain". Compared by eye with the
+   original's political mode at three zooms (`target/m6/overlay/pair_*.png`): the narrow strong edge and the even
+   interior match; the original is paler (snow, not drawn yet) and darker on the night side, and close up it keeps
+   almost no fill (needs the GPU shader). The screenshot script takes the `overlay_*` views too.
 6. **Borders and map modes.** Border textures (`border_*`), widths from `00_graphics.lua`, gradient borders, the zoom
    at which the political colour fades in and out.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.

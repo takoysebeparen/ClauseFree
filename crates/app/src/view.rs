@@ -12,18 +12,31 @@ pub const SCREENSHOT_AFTER_FRAMES: u32 = 30;
 /// Which painted view is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MapMode {
-    /// Terrain, colour map, relief and water (`render::terrain`).
+    /// Owners' colours over the terrain, as the original's political map (`render::overlay`).
     #[default]
+    Overlay,
+    /// Terrain, colour map, relief and water without country colours (`render::terrain`).
     Terrain,
-    /// Owners' colours and borders (`render::political`).
+    /// Flat owners' colours and borders (`render::political`).
     Political,
 }
 
 impl MapMode {
+    /// The view M switches to.
     pub fn next(self) -> MapMode {
         match self {
+            MapMode::Overlay => MapMode::Terrain,
             MapMode::Terrain => MapMode::Political,
-            MapMode::Political => MapMode::Terrain,
+            MapMode::Political => MapMode::Overlay,
+        }
+    }
+
+    /// The name used on the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            MapMode::Overlay => "overlay",
+            MapMode::Terrain => "terrain",
+            MapMode::Political => "political",
         }
     }
 }
@@ -32,7 +45,7 @@ impl MapMode {
 pub struct Options {
     /// The view shown first (and the one `--export` writes).
     pub mode: MapMode,
-    /// Write the painted political map (full size) to this PNG and exit, without opening a window.
+    /// Write the painted view of `mode` (full size) to this PNG and exit, without opening a window.
     pub export: Option<PathBuf>,
     /// Open the window, take a screenshot into this PNG after a few frames and exit.
     pub screenshot: Option<PathBuf>,
@@ -44,9 +57,9 @@ pub struct Options {
     pub scale: Option<f32>,
 }
 
-pub const USAGE: &str = "usage: clausefree [--mode terrain|political] [--export map.png] [--screenshot shot.png] \
-[--window 1600x900] [--focus <province id>] [--scale <map pixels per screen pixel>]\n\
-In the window, M switches between the terrain and the political view.\n\
+pub const USAGE: &str = "usage: clausefree [--mode overlay|terrain|political] [--export map.png] \
+[--screenshot shot.png] [--window 1600x900] [--focus <province id>] [--scale <map pixels per screen pixel>]\n\
+In the window, M switches between the views: overlay (country colours over the terrain), terrain, political.\n\
 The game directory is taken from the HOI4_DIR environment variable.";
 
 /// Parses the command line (without the program name).
@@ -58,11 +71,10 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, Str
         match flag.as_str() {
             "--mode" => {
                 let v = value()?;
-                o.mode = match v.as_str() {
-                    "terrain" => MapMode::Terrain,
-                    "political" => MapMode::Political,
-                    _ => return Err(format!("--mode {v}: expected terrain or political")),
-                };
+                o.mode = [MapMode::Overlay, MapMode::Terrain, MapMode::Political]
+                    .into_iter()
+                    .find(|m| m.name() == v)
+                    .ok_or_else(|| format!("--mode {v}: expected overlay, terrain or political"))?;
             }
             "--export" => o.export = Some(PathBuf::from(value()?)),
             "--screenshot" => o.screenshot = Some(PathBuf::from(value()?)),
@@ -154,9 +166,12 @@ mod tests {
         assert_eq!(o.export, Some(PathBuf::from("a.png")));
         assert_eq!(o.screenshot, Some(PathBuf::from("b.png")));
         assert_eq!((o.window, o.focus, o.scale), (Some((800, 600)), Some(42), Some(0.5)));
-        assert_eq!(o.mode, MapMode::Terrain, "terrain unless asked");
-        assert_eq!(parse_args(args("--mode political")).map(|o| o.mode), Ok(MapMode::Political));
-        assert_eq!(MapMode::Terrain.next().next(), MapMode::Terrain);
+        assert_eq!(o.mode, MapMode::Overlay, "overlay unless asked");
+        for m in [MapMode::Overlay, MapMode::Terrain, MapMode::Political] {
+            assert_eq!(parse_args(args(&format!("--mode {}", m.name()))).map(|o| o.mode), Ok(m));
+            assert_eq!(m.next().next().next(), m, "M cycles through all three");
+            assert_ne!(m.next(), m);
+        }
         assert_eq!(parse_args(Vec::new()), Ok(Options::default()));
     }
 

@@ -28,7 +28,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 $exe = "target\release\clausefree.exe"
 
-$modes = @("terrain", "political")
+$modes = @("overlay", "terrain", "political")
 # name, extra arguments
 $views = @(
     @("world", @()),

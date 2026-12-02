@@ -1,10 +1,12 @@
-//! Map views built from the world state, without a GPU: the political map with its borders, and PNG export of any
-//! painted view (used by the automatic screenshot comparison of `docs/M6_MAP.md`).
+//! Map views built from the world state, without a GPU: the political map with its borders, the terrain, the
+//! country colours over the terrain, and PNG export of any painted view (used by the automatic screenshot
+//! comparison of `docs/M6_MAP.md`).
 //!
 //! The window that shows these views lives in the `app` crate (Bevy); this crate stays headless so that it can be
 //! tested everywhere.
 
 pub mod colors;
+pub mod overlay;
 pub mod political;
 pub mod terrain;
 

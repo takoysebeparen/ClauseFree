@@ -1136,6 +1136,39 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - `goto_province <id>` glides the camera to the province (slowly at close zoom), leaves it selected (yellow
     outline, state in white) and is cancelled by moving the mouse.
 - Ours: wraps east-west and, fully zoomed out, fills the window width (`app`, 2026-12-02; no line at the seam);
-  straight-down camera, no frame, no day-night shading; `--mode terrain` has no political colour at all. To be
-  changed under M6.
+  straight-down camera, no frame, no day-night shading; `--mode terrain` has no political colour at all, `--mode
+  overlay` (the default) lays the country colours over the terrain (next entry). To be changed under M6.
 - Test: oracle M1
+
+### Country colours over the terrain
+- Status: facts from data files and shipped shader files (read for facts only); several guesses, one of them chosen
+  by comparison with the oracle M1 screenshots. Compared by eye at three zoom levels (2026-12-02), not by numbers.
+- Behaviour (facts):
+  - The owner's colour is laid over the terrain as a "gradient border": strongest on the country's edge (borders
+    with other countries and coasts), weaker inside (`gfx/FX/standardfuncsgfx.fxh`, gradient border functions;
+    `common/defines/00_graphics.lua`, `NGraphics.GRADIENT_BORDERS_*`).
+  - Band width: `GRADIENT_BORDERS_THICKNESS_COUNTRY_LOW = 5.0` to `_HIGH = 25.0` pixels, chosen by country size
+    between `GRADIENT_BORDERS_FIELD_COUNTRY_LOW = 300.0` and `_HIGH = 9000.0`; the define's comment: "country area
+    in sum of pixels ... the value is squared, so fe. country of size 100x100pix = 10000".
+  - How much of the interior is filled depends on the camera height: the camera term runs between `GB_CAM_MIN =
+    100` and `GB_CAM_MAX = 350` and is clamped at `GB_CAM_MAX_FILLING_CLAMP = 0.8` when far; the fill fades over
+    `GB_THRESHOLD = 0.05` and `GB_THRESHOLD2 = 0.25` of that term (`gfx/FX/constants.fxh`). With the camera at its
+    highest the interior keeps 0.4 of the colour; close up only a thin band at the edge remains.
+  - `GB_OPACITY_NEAR = 1.0`, `GB_OPACITY_FAR = 0.85` ("Transparency when camera is near/far"); where they apply was
+    not looked at. In the simplified terrain map mode province colours use `NMapMode.MAP_MODE_TERRAIN_TRANSPARENCY =
+    0.5` (land) and `MAP_MODE_NAVAL_TERRAIN_TRANSPARENCY = 0.8` (sea); not used yet.
+- Guesses (ours, `render::overlay`):
+  - Size = square root of the country's area in province-map pixels, compared with the field values; width
+    interpolated linearly, clamped outside. With it every country of the 1936 start gets a band of about 5 to 6
+    pixels. Chosen over comparing the plain area (which gives large countries a 25-pixel soft fade) because only
+    it matches the narrow edge band with an even interior seen in the original at `europe_x2`.
+  - Opacity falls linearly with the Euclidean distance to the edge, from 1 on the edge pixel to the interior
+    floor at the band width; the colour is mixed with the terrain's gamma (sRGB) values.
+  - The far-camera floor (0.4) is used at every zoom: painted on the CPU once. The near-camera look waits for the
+    GPU map shader.
+  - Water, unowned land and owners without a colour stay terrain.
+- Differences still seen (oracle M1 pairs, `target/m6/overlay/pair_*.png`): the original's colours look paler
+  (much of Europe has snow on 1 January 1936, which we do not draw yet) and darker on the night side; close up
+  (`europe_x8`) the original shows almost no fill; no border lines, names, rivers or map objects in ours yet.
+- Test: `render::overlay` unit tests, `crates/render/tests/overlay.rs` (synthetic map; real map with `HOI4_DIR`),
+  oracle M1 by eye.

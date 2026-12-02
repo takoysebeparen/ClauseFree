@@ -1,5 +1,5 @@
-//! ClauseFree window: the map at the start date, as terrain or as the political map (`docs/M6_MAP.md`, steps 2
-//! and 5).
+//! ClauseFree window: the map at the start date, as country colours over the terrain (as the original shows it), as
+//! bare terrain or as the flat political map (`docs/M6_MAP.md`, steps 2 and 5).
 //!
 //! A developer build, not the game interface. Controls: mouse wheel zooms at the cursor, left or middle mouse button
 //! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Escape quits. `--screenshot` and `--export` run without a person at the
@@ -23,9 +23,9 @@ use crate::view::{MapMode, Options, SCREENSHOT_AFTER_FRAMES};
 
 /// Everything loaded before the window opens.
 struct Loaded {
-    political: Raster<[u8; 4]>,
-    /// `None` if the terrain files could not be read (the reason was printed); the political view still works.
-    terrain: Option<Raster<[u8; 4]>>,
+    /// The painted views. The political view is always there; the terrain and overlay views are missing if the
+    /// terrain files or the defines could not be read (the reason was printed).
+    views: Vec<(MapMode, Raster<[u8; 4]>)>,
     map: map::ProvinceMap,
 }
 
@@ -46,6 +46,7 @@ fn load() -> Result<Loaded, String> {
     let map = map::load_province_map(&vfs, &db.provinces).map_err(|e| e.to_string())?;
     let layout = render::PoliticalLayout::build(&db, &world);
     let political = render::paint(&map, &layout, &db, &render::PoliticalStyle::default());
+    let mut views = Vec::new();
     let terrain = match render::terrain::TerrainInputs::load(&vfs, &db, (map.width(), map.height())) {
         Ok(inputs) => {
             let (image, report) = render::terrain::paint(&inputs, &render::terrain::TerrainStyle::default());
@@ -61,7 +62,17 @@ fn load() -> Result<Loaded, String> {
             None
         }
     };
-    Ok(Loaded { political, terrain, map })
+    if let Some(terrain) = terrain {
+        let overlay = render::overlay::OverlayStyle::from_defines(&db.defines)
+            .and_then(|style| render::overlay::paint(&map, &layout, &db, &terrain, &style));
+        match overlay {
+            Ok(image) => views.push((MapMode::Overlay, image)),
+            Err(e) => eprintln!("warning: overlay view unavailable: {e}"),
+        }
+        views.push((MapMode::Terrain, terrain));
+    }
+    views.push((MapMode::Political, political));
+    Ok(Loaded { views, map })
 }
 
 fn main() -> ExitCode {
@@ -80,15 +91,9 @@ fn main() -> ExitCode {
         }
     };
     if let Some(path) = &options.export {
-        let image = match options.mode {
-            MapMode::Political => &loaded.political,
-            MapMode::Terrain => match &loaded.terrain {
-                Some(t) => t,
-                None => {
-                    eprintln!("error: the terrain view is unavailable");
-                    return ExitCode::FAILURE;
-                }
-            },
+        let Some((_, image)) = loaded.views.iter().find(|(m, _)| *m == options.mode) else {
+            eprintln!("error: the {} view is unavailable", options.mode.name());
+            return ExitCode::FAILURE;
         };
         let written = std::fs::File::create(path)
             .map_err(|e| e.to_string())
@@ -139,7 +144,7 @@ fn gpu_image(raster: &Raster<[u8; 4]>) -> Image {
 }
 
 fn run_window(options: Options, loaded: Loaded) -> ExitCode {
-    let size = (loaded.political.width(), loaded.political.height());
+    let size = (loaded.map.width(), loaded.map.height());
     let mut start_center = (0.0, 0.0);
     if let Some(id) = options.focus {
         match loaded.map.extents.get(&data::provinces::ProvinceId(id)) {
@@ -154,11 +159,11 @@ fn run_window(options: Options, loaded: Loaded) -> ExitCode {
             }
         }
     }
-    let mut pending = vec![(MapMode::Political, gpu_image(&loaded.political))];
-    if let Some(t) = &loaded.terrain {
-        pending.push((MapMode::Terrain, gpu_image(t)));
+    let pending: Vec<(MapMode, Image)> = loaded.views.iter().map(|(m, r)| (*m, gpu_image(r))).collect();
+    let shown = if pending.iter().any(|(m, _)| *m == options.mode) { options.mode } else { MapMode::Political };
+    if shown != options.mode {
+        eprintln!("warning: the {} view is unavailable; showing {}", options.mode.name(), shown.name());
     }
-    let shown = if loaded.terrain.is_some() { options.mode } else { MapMode::Political };
     drop(loaded);
     let window = options.window.unwrap_or(view::DEFAULT_WINDOW);
 
@@ -299,7 +304,11 @@ fn switch_mode(
     if !keys.just_pressed(KeyCode::KeyM) {
         return;
     }
-    let next = textures.shown.next();
+    // The next view that was painted (some may be unavailable).
+    let mut next = textures.shown.next();
+    while next != textures.shown && !textures.handles.iter().any(|(m, _)| *m == next) {
+        next = next.next();
+    }
     if let Some((_, handle)) = textures.handles.iter().find(|(m, _)| *m == next) {
         for mut sprite in &mut sprites {
             sprite.image = handle.clone();
