@@ -2,34 +2,41 @@
 //! bare terrain or as the flat political map (`docs/M6_MAP.md`, steps 2 and 5).
 //!
 //! A developer build, not the game interface. Controls: mouse wheel zooms at the cursor, left or middle mouse button
-//! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Escape quits. `--screenshot` and `--export` run without a person at the
-//! keyboard (see `view::USAGE`).
+//! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Escape quits.
+//! `--screenshot` and `--export` run without a person at the keyboard (see `view::USAGE`).
+//!
+//! The window draws the map with the GPU (`map_material`, `map.wgsl`); `--export` writes the CPU painters' images
+//! (`render`), which show the map at one texel per map pixel and the far camera.
 
+mod map_material;
 mod view;
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::camera::Projection;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::TextureFormat;
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
+use bevy::sprite_render::{Material2dPlugin, MeshMaterial2d};
 use bevy::window::{PrimaryWindow, WindowResolution};
 use map::Raster;
+use render::overlay::{OverlayLayers, OverlayStyle};
+use render::terrain::{TerrainInputs, TerrainStyle, TerrainTextures};
 
+use crate::map_material::{MapMaterial, MapParams, Sampling};
 use crate::view::{MapMode, Options, SCREENSHOT_AFTER_FRAMES};
 
-/// Everything loaded before the window opens.
-struct Loaded {
-    /// The painted views. The political view is always there; the terrain and overlay views are missing if the
-    /// terrain files or the defines could not be read (the reason was printed).
-    views: Vec<(MapMode, Raster<[u8; 4]>)>,
+/// Everything the game files give before anything is drawn.
+struct Game {
+    db: data::Database,
+    vfs: vfs::Vfs,
     map: map::ProvinceMap,
+    layout: render::PoliticalLayout,
 }
 
-fn load() -> Result<Loaded, String> {
+fn load_game() -> Result<Game, String> {
     let dir = std::env::var("HOI4_DIR").map_err(|_| "HOI4_DIR is not set (the game directory)".to_string())?;
     let vfs = vfs::Vfs::new(vfs::discover_game_layers(Path::new(&dir)));
     if vfs.is_empty() {
@@ -45,34 +52,68 @@ fn load() -> Result<Loaded, String> {
     let world = sim::World::from_database(&db, &sim::Setup::default()).map_err(|e| e.to_string())?;
     let map = map::load_province_map(&vfs, &db.provinces).map_err(|e| e.to_string())?;
     let layout = render::PoliticalLayout::build(&db, &world);
-    let political = render::paint(&map, &layout, &db, &render::PoliticalStyle::default());
-    let mut views = Vec::new();
-    let terrain = match render::terrain::TerrainInputs::load(&vfs, &db, (map.width(), map.height())) {
-        Ok(inputs) => {
-            let (image, report) = render::terrain::paint(&inputs, &render::terrain::TerrainStyle::default());
-            let untextured: u64 = report.untextured.values().sum();
-            if untextured > 0 {
-                let indices: Vec<&u8> = report.untextured.keys().collect();
-                eprintln!("terrain: {untextured} land pixels without an atlas tile (terrain.bmp indices {indices:?})");
-            }
-            Some(image)
+    Ok(Game { db, vfs, map, layout })
+}
+
+fn report_untextured(report: &render::terrain::TerrainReport) {
+    let untextured: u64 = report.untextured.values().sum();
+    if untextured > 0 {
+        let indices: Vec<&u8> = report.untextured.keys().collect();
+        eprintln!("terrain: {untextured} land pixels without an atlas tile (terrain.bmp indices {indices:?})");
+    }
+}
+
+/// The CPU image of `mode` (for `--export`).
+fn paint_view(game: &Game, mode: MapMode) -> Result<Raster<[u8; 4]>, String> {
+    if mode == MapMode::Political {
+        return Ok(render::paint(&game.map, &game.layout, &game.db, &render::PoliticalStyle::default()));
+    }
+    let inputs = TerrainInputs::load(&game.vfs, &game.db, (game.map.width(), game.map.height()))
+        .map_err(|e| format!("terrain: {e}"))?;
+    let (terrain, report) = render::terrain::paint(&inputs, &TerrainStyle::default());
+    report_untextured(&report);
+    if mode == MapMode::Terrain {
+        return Ok(terrain);
+    }
+    let style = OverlayStyle::from_defines(&game.db.defines).map_err(|e| e.to_string())?;
+    render::overlay::paint(&game.map, &game.layout, &game.db, &terrain, &style).map_err(|e| e.to_string())
+}
+
+fn export(game: &Game, mode: MapMode, path: &Path) -> ExitCode {
+    let written = paint_view(game, mode).and_then(|image| {
+        std::fs::File::create(path)
+            .map_err(|e| e.to_string())
+            .and_then(|f| render::write_png(&image, std::io::BufWriter::new(f)).map_err(|e| e.to_string()))
+    });
+    match written {
+        Ok(()) => {
+            eprintln!("wrote {}", path.display());
+            ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("warning: terrain view unavailable: {e}");
-            None
+            eprintln!("error: {}: {e}", path.display());
+            ExitCode::FAILURE
         }
-    };
-    if let Some(terrain) = terrain {
-        let overlay = render::overlay::OverlayStyle::from_defines(&db.defines)
-            .and_then(|style| render::overlay::paint(&map, &layout, &db, &terrain, &style));
-        match overlay {
-            Ok(image) => views.push((MapMode::Overlay, image)),
-            Err(e) => eprintln!("warning: overlay view unavailable: {e}"),
-        }
-        views.push((MapMode::Terrain, terrain));
     }
-    views.push((MapMode::Political, political));
-    Ok(Loaded { views, map })
+}
+
+/// What the GPU map reads besides the political image.
+struct TerrainLayers {
+    tiles: Raster<u8>,
+    heights: Raster<u8>,
+    normals: Raster<[u8; 3]>,
+    textures: TerrainTextures,
+}
+
+fn load_terrain_layers(game: &Game) -> Result<TerrainLayers, String> {
+    let inputs =
+        TerrainInputs::load(&game.vfs, &game.db, (game.map.width(), game.map.height())).map_err(|e| e.to_string())?;
+    let textures = TerrainTextures::load(&game.vfs).map_err(|e| e.to_string())?;
+    let untextured = inputs.tile_raster().as_slice().iter().filter(|&&t| t == render::terrain::NO_TILE).count();
+    if untextured > 0 {
+        eprintln!("terrain: {untextured} pixels without an atlas tile (drawn grey under the colour map)");
+    }
+    Ok(TerrainLayers { tiles: inputs.tile_raster(), heights: inputs.heights, normals: inputs.normals, textures })
 }
 
 fn main() -> ExitCode {
@@ -83,71 +124,48 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let loaded = match load() {
-        Ok(l) => l,
+    let game = match load_game() {
+        Ok(g) => g,
         Err(message) => {
             eprintln!("error: {message}");
             return ExitCode::FAILURE;
         }
     };
     if let Some(path) = &options.export {
-        let Some((_, image)) = loaded.views.iter().find(|(m, _)| *m == options.mode) else {
-            eprintln!("error: the {} view is unavailable", options.mode.name());
-            return ExitCode::FAILURE;
-        };
-        let written = std::fs::File::create(path)
-            .map_err(|e| e.to_string())
-            .and_then(|f| render::write_png(image, std::io::BufWriter::new(f)).map_err(|e| e.to_string()));
-        return match written {
-            Ok(()) => {
-                eprintln!("wrote {}", path.display());
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("error: {}: {e}", path.display());
-                ExitCode::FAILURE
-            }
-        };
+        return export(&game, options.mode, path);
     }
-    run_window(options, loaded)
-}
 
-#[derive(Resource)]
-struct MapView {
-    size: (u32, u32),
-    options: Options,
-    /// World position to centre on at start (from `--focus`).
-    start_center: (f32, f32),
-}
+    let political = render::paint(&game.map, &game.layout, &game.db, &render::PoliticalStyle::default());
+    let terrain = match load_terrain_layers(&game) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            eprintln!("warning: terrain and overlay views unavailable: {e}");
+            None
+        }
+    };
+    let overlay = match OverlayStyle::from_defines(&game.db.defines) {
+        Ok(style) => {
+            let colours = render::overlay::owner_colours(&game.layout, &game.db);
+            Some(render::overlay::layers(&game.map, &game.layout, &colours, &style))
+        }
+        Err(e) => {
+            eprintln!("warning: overlay view unavailable: {e}");
+            None
+        }
+    };
+    let mut available = Vec::new();
+    if terrain.is_some() && overlay.is_some() {
+        available.push(MapMode::Overlay);
+    }
+    if terrain.is_some() {
+        available.push(MapMode::Terrain);
+    }
+    available.push(MapMode::Political);
 
-/// One of the side-by-side copies of the map sprite (`view::MAP_COPY_OFFSETS`).
-#[derive(Component)]
-struct MapCopy;
-
-/// The painted views: images until the first frame, then handles.
-#[derive(Resource)]
-struct MapTextures {
-    pending: Vec<(MapMode, Image)>,
-    handles: Vec<(MapMode, Handle<Image>)>,
-    shown: MapMode,
-}
-
-fn gpu_image(raster: &Raster<[u8; 4]>) -> Image {
-    let bytes: Vec<u8> = raster.as_slice().iter().flatten().copied().collect();
-    Image::new(
-        Extent3d { width: raster.width(), height: raster.height(), depth_or_array_layers: 1 },
-        TextureDimension::D2,
-        bytes,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-}
-
-fn run_window(options: Options, loaded: Loaded) -> ExitCode {
-    let size = (loaded.map.width(), loaded.map.height());
+    let size = (game.map.width(), game.map.height());
     let mut start_center = (0.0, 0.0);
     if let Some(id) = options.focus {
-        match loaded.map.extents.get(&data::provinces::ProvinceId(id)) {
+        match game.map.extents.get(&data::provinces::ProvinceId(id)) {
             Some(e) => {
                 let b = e.bounds;
                 let (cx, cy) = ((b.min_x + b.max_x) as f32 / 2.0, (b.min_y + b.max_y) as f32 / 2.0);
@@ -159,35 +177,68 @@ fn run_window(options: Options, loaded: Loaded) -> ExitCode {
             }
         }
     }
-    let pending: Vec<(MapMode, Image)> = loaded.views.iter().map(|(m, r)| (*m, gpu_image(r))).collect();
-    let shown = if pending.iter().any(|(m, _)| *m == options.mode) { options.mode } else { MapMode::Political };
+    drop(game);
+    let shown = if available.contains(&options.mode) { options.mode } else { MapMode::Political };
     if shown != options.mode {
         eprintln!("warning: the {} view is unavailable; showing {}", options.mode.name(), shown.name());
     }
-    drop(loaded);
-    let window = options.window.unwrap_or(view::DEFAULT_WINDOW);
+    let pending = PendingMap { political, terrain, overlay };
+    run_window(options, MapView { size, start_center }, MapState { shown, available, pending })
+}
 
-    let exit = App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "ClauseFree".into(),
-                        resolution: WindowResolution::new(window.0, window.1).with_scale_factor_override(1.0),
-                        // A fixed size keeps automatic screenshots comparable.
-                        resizable: options.screenshot.is_none(),
-                        ..default()
-                    }),
-                    ..default()
-                })
-                // Map pixels stay sharp when magnified.
-                .set(ImagePlugin::default_nearest()),
-        )
+/// Layers waiting to become textures at start-up.
+struct PendingMap {
+    political: Raster<[u8; 4]>,
+    terrain: Option<TerrainLayers>,
+    overlay: Option<OverlayLayers>,
+}
+
+#[derive(Resource)]
+struct MapView {
+    size: (u32, u32),
+    /// World position to centre on at start (from `--focus`).
+    start_center: (f32, f32),
+}
+
+#[derive(Resource)]
+struct Settings(Options);
+
+#[derive(Resource)]
+struct MapState {
+    shown: MapMode,
+    available: Vec<MapMode>,
+    pending: PendingMap,
+}
+
+#[derive(Resource)]
+struct MapHandle(Handle<MapMaterial>);
+
+/// One of the side-by-side copies of the map (`view::MAP_COPY_OFFSETS`).
+#[derive(Component)]
+struct MapCopy;
+
+fn run_window(options: Options, view: MapView, state: MapState) -> ExitCode {
+    let window = options.window.unwrap_or(view::DEFAULT_WINDOW);
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "ClauseFree".into(),
+            resolution: WindowResolution::new(window.0, window.1).with_scale_factor_override(1.0),
+            // A fixed size keeps automatic screenshots comparable.
+            resizable: options.screenshot.is_none(),
+            ..default()
+        }),
+        ..default()
+    }));
+    bevy::asset::embedded_asset!(app, "map.wgsl");
+    let exit = app
+        .add_plugins(Material2dPlugin::<MapMaterial>::default())
         .insert_resource(ClearColor(Color::BLACK))
-        .insert_resource(MapView { size, options, start_center })
-        .insert_resource(MapTextures { pending, handles: Vec::new(), shown })
+        .insert_resource(view)
+        .insert_resource(Settings(options))
+        .insert_resource(state)
         .add_systems(Startup, setup)
-        .add_systems(Update, (zoom, pan, switch_mode, quit_on_escape, auto_screenshot))
+        .add_systems(Update, (zoom, pan, switch_mode, follow_camera_height, quit_on_escape, auto_screenshot).chain())
         .run();
     match exit {
         AppExit::Success => ExitCode::SUCCESS,
@@ -199,28 +250,84 @@ fn window_size(window: &Window) -> (f32, f32) {
     (window.physical_width() as f32, window.physical_height() as f32)
 }
 
+/// Rate at which the country colour fades into a country, for the current view.
+fn fade_for(scale: f32, window_width: f32) -> f32 {
+    render::overlay::camera_fade(view::camera_height(scale, window_width))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
-    mut textures: ResMut<MapTextures>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<MapMaterial>>,
+    mut state: ResMut<MapState>,
     view: Res<MapView>,
+    settings: Res<Settings>,
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
-    let pending = std::mem::take(&mut textures.pending);
-    textures.handles = pending.into_iter().map(|(mode, image)| (mode, images.add(image))).collect();
-    let shown = textures.shown;
-    if let Some((_, handle)) = textures.handles.iter().find(|(m, _)| *m == shown) {
-        // The map wraps east-west: copies to the left and right fill the view past either edge.
-        for offset in view::MAP_COPY_OFFSETS {
-            commands.spawn((
-                MapCopy,
-                Sprite::from_image(handle.clone()),
-                Transform::from_xyz(offset * view.size.0 as f32, 0.0, 0.0),
-            ));
-        }
-    }
+    use map_material::{mip_chain, placeholder, r8_raster, r8_uint_raster, rgb_raster, rgba_raster};
+    let pending = std::mem::replace(
+        &mut state.pending,
+        PendingMap { political: Raster::from_fn(0, 0, |_, _| [0; 4]), terrain: None, overlay: None },
+    );
+    let mut add = |image: Image| images.add(image);
+    let political = add(rgba_raster(&pending.political, Sampling::map(false)));
+    let (tiles, heights, normals, atlas, colormap, water_colormap, underwater) = match &pending.terrain {
+        Some(t) => (
+            add(r8_uint_raster(&t.tiles)),
+            add(r8_raster(&t.heights, Sampling::map(true))),
+            add(rgb_raster(&t.normals, Sampling::map(true))),
+            // Tiles repeat inside the atlas by the shader's own arithmetic, so the atlas itself is clamped.
+            add(mip_chain(&t.textures.atlas, Sampling { linear: true, repeat_x: false, repeat_y: false })),
+            add(mip_chain(&t.textures.colormap, Sampling::map(true))),
+            add(mip_chain(&t.textures.water_colormap, Sampling::map(true))),
+            add(mip_chain(&t.textures.underwater, Sampling { linear: true, repeat_x: true, repeat_y: true })),
+        ),
+        None => (
+            add(placeholder(TextureFormat::R8Uint)),
+            add(placeholder(TextureFormat::R8Unorm)),
+            add(placeholder(TextureFormat::Rgba8Unorm)),
+            add(placeholder(TextureFormat::Rgba8Unorm)),
+            add(placeholder(TextureFormat::Rgba8Unorm)),
+            add(placeholder(TextureFormat::Rgba8Unorm)),
+            add(placeholder(TextureFormat::Rgba8Unorm)),
+        ),
+    };
+    let (owner, depth) = match &pending.overlay {
+        Some(o) => (add(rgba_raster(&o.colour, Sampling::map(true))), add(r8_raster(&o.depth, Sampling::map(true)))),
+        None => (add(placeholder(TextureFormat::Rgba8Unorm)), add(placeholder(TextureFormat::R8Unorm))),
+    };
+    drop(pending);
+
     let win = window_size(&window);
-    let scale = view::clamp_scale(view.options.scale.unwrap_or(f32::INFINITY), view.size, win);
+    let scale = view::clamp_scale(settings.0.scale.unwrap_or(f32::INFINITY), view.size, win);
+    let params = MapParams::new(view.size, &TerrainStyle::default(), state.shown, fade_for(scale, win.0));
+    let material = materials.add(MapMaterial {
+        params,
+        tiles,
+        heights,
+        normals,
+        atlas,
+        colormap,
+        water_colormap,
+        underwater,
+        owner,
+        depth,
+        political,
+    });
+    let mesh = meshes.add(Rectangle::new(view.size.0 as f32, view.size.1 as f32));
+    // The map wraps east-west: copies to the left and right fill the view past either edge.
+    for offset in view::MAP_COPY_OFFSETS {
+        commands.spawn((
+            MapCopy,
+            Mesh2d(mesh.clone()),
+            MeshMaterial2d(material.clone()),
+            Transform::from_xyz(offset * view.size.0 as f32, 0.0, 0.0),
+        ));
+    }
+    commands.insert_resource(MapHandle(material));
+
     let (x, y) = view::clamp_center(view.start_center, scale, view.size, win);
     let mut ortho = OrthographicProjection::default_2d();
     ortho.scale = scale;
@@ -298,22 +405,37 @@ fn pan(
 
 fn switch_mode(
     keys: Res<ButtonInput<KeyCode>>,
-    mut textures: ResMut<MapTextures>,
-    mut sprites: Query<&mut Sprite, With<MapCopy>>,
+    mut state: ResMut<MapState>,
+    handle: Option<Res<MapHandle>>,
+    mut materials: ResMut<Assets<MapMaterial>>,
 ) {
     if !keys.just_pressed(KeyCode::KeyM) {
         return;
     }
-    // The next view that was painted (some may be unavailable).
-    let mut next = textures.shown.next();
-    while next != textures.shown && !textures.handles.iter().any(|(m, _)| *m == next) {
+    // The next view that can be drawn (some may be unavailable).
+    let mut next = state.shown.next();
+    while next != state.shown && !state.available.contains(&next) {
         next = next.next();
     }
-    if let Some((_, handle)) = textures.handles.iter().find(|(m, _)| *m == next) {
-        for mut sprite in &mut sprites {
-            sprite.image = handle.clone();
-        }
-        textures.shown = next;
+    state.shown = next;
+    if let Some(mut material) = handle.and_then(|h| materials.get_mut(&h.0)) {
+        material.params.set_mode(next);
+    }
+}
+
+/// Keeps the country colour's fade in step with the zoom (only touching the material when it changes).
+fn follow_camera_height(
+    handle: Option<Res<MapHandle>>,
+    mut materials: ResMut<Assets<MapMaterial>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<&Projection, With<Camera2d>>,
+) {
+    let Projection::Orthographic(ortho) = *camera else { return };
+    let Some(handle) = handle else { return };
+    let fade = fade_for(ortho.scale, window_size(&window).0);
+    let changed = materials.get(&handle.0).is_some_and(|m| (m.params.view.y - fade).abs() > 1e-4);
+    if changed && let Some(mut material) = materials.get_mut(&handle.0) {
+        material.params.set_fade(fade);
     }
 }
 
@@ -323,8 +445,8 @@ fn quit_on_escape(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppEx
     }
 }
 
-fn auto_screenshot(mut commands: Commands, view: Res<MapView>, mut frames: Local<u32>) {
-    let Some(path) = &view.options.screenshot else { return };
+fn auto_screenshot(mut commands: Commands, settings: Res<Settings>, mut frames: Local<u32>) {
+    let Some(path) = &settings.0.screenshot else { return };
     *frames += 1;
     if *frames != SCREENSHOT_AFTER_FRAMES {
         return;

@@ -1,0 +1,232 @@
+//! The GPU map: a 2D material whose fragment shader (`map.wgsl`) draws the terrain, water and country colours per
+//! screen pixel. The layers it reads are prepared on the CPU by `render` (headless, tested); this module only turns
+//! them into textures and passes the numbers.
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+use bevy::sprite_render::Material2d;
+use map::Raster;
+use render::terrain;
+
+use crate::view::MapMode;
+
+/// Numbers the shader uses; see `map.wgsl` for the meaning of each component.
+#[derive(ShaderType, Debug, Clone, Copy, PartialEq)]
+pub struct MapParams {
+    pub map: Vec4,
+    pub terrain: Vec4,
+    pub water: Vec4,
+    pub sun: Vec4,
+    pub view: Vec4,
+}
+
+impl MapParams {
+    /// Parameters for a map of `size` pixels, with the terrain constants of `render::terrain` and the look of `style`.
+    pub fn new(size: (u32, u32), style: &terrain::TerrainStyle, mode: MapMode, fade: f32) -> MapParams {
+        let period = (size.1 / terrain::TERRAIN_TILE_FREQ).max(1) as f32;
+        let sun = Vec3::from_array(style.sun).normalize_or(Vec3::Y);
+        MapParams {
+            map: Vec4::new(size.0 as f32, size.1 as f32, period, terrain::ATLAS_TILES as f32),
+            terrain: Vec4::new(
+                terrain::COLORMAP_OVERLAY_STRENGTH,
+                terrain::WATER_COLOR_LIGHTNESS,
+                terrain::WATER_LEVEL,
+                terrain::HEIGHT_PER_UNIT,
+            ),
+            water: Vec4::new(
+                terrain::UNDERWATER_FADE.0,
+                terrain::UNDERWATER_FADE.1,
+                terrain::UNDERWATER_TILE_PIXELS as f32,
+                style.relief,
+            ),
+            sun: sun.extend(0.0),
+            view: Vec4::new(mode_index(mode), fade, 0.0, 0.0),
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: MapMode) {
+        self.view.x = mode_index(mode);
+    }
+
+    pub fn set_fade(&mut self, fade: f32) {
+        self.view.y = fade;
+    }
+}
+
+fn mode_index(mode: MapMode) -> f32 {
+    match mode {
+        MapMode::Overlay => 0.0,
+        MapMode::Terrain => 1.0,
+        MapMode::Political => 2.0,
+    }
+}
+
+/// The map material. Binding numbers match `map.wgsl`.
+#[derive(Asset, TypePath, AsBindGroup, Debug, Clone)]
+pub struct MapMaterial {
+    #[uniform(0)]
+    pub params: MapParams,
+    #[texture(1, sample_type = "u_int")]
+    pub tiles: Handle<Image>,
+    #[texture(2)]
+    #[sampler(3)]
+    pub heights: Handle<Image>,
+    #[texture(4)]
+    #[sampler(5)]
+    pub normals: Handle<Image>,
+    #[texture(6)]
+    #[sampler(7)]
+    pub atlas: Handle<Image>,
+    #[texture(8)]
+    #[sampler(9)]
+    pub colormap: Handle<Image>,
+    #[texture(10)]
+    #[sampler(11)]
+    pub water_colormap: Handle<Image>,
+    #[texture(12)]
+    #[sampler(13)]
+    pub underwater: Handle<Image>,
+    #[texture(14)]
+    #[sampler(15)]
+    pub owner: Handle<Image>,
+    #[texture(16)]
+    #[sampler(17)]
+    pub depth: Handle<Image>,
+    #[texture(18)]
+    #[sampler(19)]
+    pub political: Handle<Image>,
+}
+
+/// Path of the shader embedded in the binary (`embedded_asset!` in `main.rs`).
+pub fn shader_path() -> bevy::asset::AssetPath<'static> {
+    bevy::asset::AssetPath::from_path_buf(bevy::asset::embedded_path!("map.wgsl")).with_source("embedded")
+}
+
+impl Material2d for MapMaterial {
+    fn fragment_shader() -> ShaderRef {
+        shader_path().into()
+    }
+}
+
+/// How a texture is read: filtering, and whether it repeats east-west (the map wraps) and north-south.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sampling {
+    pub linear: bool,
+    pub repeat_x: bool,
+    pub repeat_y: bool,
+}
+
+impl Sampling {
+    /// A map-sized layer: wraps east-west, clamped north-south.
+    pub const fn map(linear: bool) -> Sampling {
+        Sampling { linear, repeat_x: true, repeat_y: false }
+    }
+
+    fn descriptor(self) -> ImageSamplerDescriptor {
+        let filter = if self.linear { ImageFilterMode::Linear } else { ImageFilterMode::Nearest };
+        let address = |repeat: bool| if repeat { ImageAddressMode::Repeat } else { ImageAddressMode::ClampToEdge };
+        ImageSamplerDescriptor {
+            address_mode_u: address(self.repeat_x),
+            address_mode_v: address(self.repeat_y),
+            mag_filter: filter,
+            min_filter: filter,
+            mipmap_filter: filter,
+            ..default()
+        }
+    }
+}
+
+/// A 2D texture from tightly packed `levels` (largest first; each one the next mip level).
+fn texture(size: (u32, u32), levels: Vec<Vec<u8>>, format: TextureFormat, sampling: Option<Sampling>) -> Image {
+    let count = u32::try_from(levels.len()).unwrap_or(1).max(1);
+    let mut image = Image::new_uninit(
+        Extent3d { width: size.0.max(1), height: size.1.max(1), depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        format,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = count;
+    image.data = Some(levels.concat());
+    if let Some(s) = sampling {
+        image.sampler = ImageSampler::Descriptor(s.descriptor());
+    }
+    image
+}
+
+/// RGBA texture from a raster (one level).
+pub fn rgba_raster(raster: &Raster<[u8; 4]>, sampling: Sampling) -> Image {
+    let bytes = raster.as_slice().iter().flatten().copied().collect();
+    texture((raster.width(), raster.height()), vec![bytes], TextureFormat::Rgba8Unorm, Some(sampling))
+}
+
+/// RGBA texture from an RGB raster (alpha 255).
+pub fn rgb_raster(raster: &Raster<[u8; 3]>, sampling: Sampling) -> Image {
+    let bytes = raster.as_slice().iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+    texture((raster.width(), raster.height()), vec![bytes], TextureFormat::Rgba8Unorm, Some(sampling))
+}
+
+/// One-channel texture read as 0..1.
+pub fn r8_raster(raster: &Raster<u8>, sampling: Sampling) -> Image {
+    texture((raster.width(), raster.height()), vec![raster.as_slice().to_vec()], TextureFormat::R8Unorm, Some(sampling))
+}
+
+/// One-channel texture read as integers (`textureLoad`, no sampler).
+pub fn r8_uint_raster(raster: &Raster<u8>) -> Image {
+    texture((raster.width(), raster.height()), vec![raster.as_slice().to_vec()], TextureFormat::R8Uint, None)
+}
+
+/// RGBA texture with all levels of a mip chain (`render::terrain::TerrainTextures`).
+pub fn mip_chain(levels: &[dds::Image], sampling: Sampling) -> Image {
+    let size = levels.first().map_or((1, 1), |l| (l.width, l.height));
+    let data: Vec<Vec<u8>> = if levels.is_empty() {
+        vec![vec![0; 4]]
+    } else {
+        levels.iter().map(|l| l.pixels.iter().flatten().copied().collect()).collect()
+    };
+    texture(size, data, TextureFormat::Rgba8Unorm, Some(sampling))
+}
+
+/// A 1 × 1 stand-in for a layer that could not be loaded.
+pub fn placeholder(format: TextureFormat) -> Image {
+    let bytes = match format {
+        TextureFormat::R8Uint => vec![u8::MAX],
+        TextureFormat::R8Unorm => vec![0],
+        _ => vec![0, 0, 0, 0],
+    };
+    texture((1, 1), vec![bytes], format, (format != TextureFormat::R8Uint).then_some(Sampling::map(false)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn params_carry_the_documented_numbers() {
+        let p = MapParams::new((5632, 2048), &terrain::TerrainStyle::default(), MapMode::Terrain, 0.6);
+        assert_eq!(p.map, Vec4::new(5632.0, 2048.0, 16.0, 4.0), "tiles repeat every 2048 / 128 = 16 pixels");
+        assert_eq!(p.terrain, Vec4::new(0.75, 0.5, 95.7, 10.0));
+        assert_eq!(p.water.truncate(), Vec3::new(5.3, 13.0, 32.0));
+        assert!((p.sun.truncate().length() - 1.0).abs() < 1e-6);
+        assert_eq!(p.view.x, 1.0);
+        let mut q = p;
+        q.set_mode(MapMode::Political);
+        q.set_fade(3.8);
+        assert_eq!((q.view.x, q.view.y), (2.0, 3.8));
+    }
+
+    #[test]
+    fn textures_hold_every_level() {
+        let level = |w: u32, h: u32| dds::Image { width: w, height: h, pixels: vec![[1, 2, 3, 4]; (w * h) as usize] };
+        let image = mip_chain(&[level(4, 2), level(2, 1), level(1, 1)], Sampling::map(true));
+        assert_eq!(image.texture_descriptor.mip_level_count, 3);
+        assert_eq!(image.data.as_ref().map(Vec::len), Some((8 + 2 + 1) * 4));
+        let tiles = r8_uint_raster(&Raster::from_fn(3, 2, |x, _| x as u8));
+        assert_eq!(tiles.texture_descriptor.format, TextureFormat::R8Uint);
+        assert_eq!(tiles.data.as_deref(), Some(&[0, 1, 2, 0, 1, 2][..]));
+        let empty = mip_chain(&[], Sampling::map(false));
+        assert_eq!(empty.texture_descriptor.size.width, 1);
+    }
+}

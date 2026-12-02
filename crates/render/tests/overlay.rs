@@ -42,7 +42,7 @@ fn colour_is_full_on_the_edge_and_fades_inside() {
     let terrain = Raster::from_fn(13, 1, |_, _| [100, 100, 100, 255]);
     let colours = BTreeMap::from([(tag("AAA"), [200, 0, 0]), (tag("BBB"), [0, 0, 200])]);
     // Band of 2 pixels for every country; interior keeps 40 % of the colour.
-    let style = OverlayStyle { thickness: (2.0, 2.0), size: (0.0, 1.0), interior_opacity: 0.4 };
+    let style = OverlayStyle { thickness: (2.0, 2.0), size: (0.0, 1.0), fade: 0.6 };
     let image = overlay::paint_with_colours(&map, &layout, &colours, &terrain, &style).expect("same size");
     let px = |x: u32| image.get(x, 0).copied().expect("inside");
     assert_eq!(px(0), [100, 100, 100, 255], "sea stays terrain");
@@ -61,6 +61,15 @@ fn colour_is_full_on_the_edge_and_fades_inside() {
     assert_eq!(image.get(10, 0).copied(), Some([100, 100, 100, 255]));
     // A's edge next to B is still an edge.
     assert_eq!(image.get(8, 0).copied(), Some([200, 0, 0, 255]));
+
+    // The GPU layers: colour with alpha, relative depth × 255.
+    let layers = overlay::layers(&map, &layout, &colours, &style);
+    assert_eq!(layers.colour.get(0, 0).copied(), Some([0, 0, 0, 0]), "sea: nothing drawn");
+    assert_eq!(layers.colour.get(2, 0).copied(), Some([200, 0, 0, 255]));
+    assert_eq!(layers.depth.get(1, 0).copied(), Some(0), "edge");
+    assert_eq!(layers.depth.get(2, 0).copied(), Some(128), "half the 2-pixel band");
+    assert_eq!(layers.depth.get(4, 0).copied(), Some(255), "deeper than the band");
+    assert_eq!(layers.depth.get(0, 0).copied(), Some(255), "sea");
 
     let wrong = Raster::from_fn(2, 2, |_, _| [0; 4]);
     assert!(overlay::paint_with_colours(&map, &layout, &colours, &wrong, &style).is_err());

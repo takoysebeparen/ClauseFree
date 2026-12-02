@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 data = { path = "../data" }
+dds = { path = "../dds" }
 map = { path = "../map" }
 render = { path = "../render" }
 sim = { path = "../sim" }

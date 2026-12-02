@@ -148,6 +148,101 @@ impl TerrainInputs {
     }
 }
 
+/// Marks a map pixel without an atlas tile in [`TerrainInputs::tile_raster`].
+pub const NO_TILE: u8 = u8::MAX;
+
+impl TerrainInputs {
+    /// Atlas tile per map pixel (`NO_TILE` where `terrain.bmp`'s index has none), for the GPU map.
+    pub fn tile_raster(&self) -> Raster<u8> {
+        let tile = |index: u8| match self.tile_of_index[usize::from(index)] {
+            Some(t) => u8::try_from(t).ok().filter(|t| *t != NO_TILE).unwrap_or(NO_TILE),
+            None => NO_TILE,
+        };
+        let pixels = self.terrain.as_slice().iter().map(|&i| tile(i)).collect();
+        Raster::from_vec(self.terrain.width(), self.terrain.height(), pixels)
+            .unwrap_or_else(|| Raster::from_fn(0, 0, |_, _| NO_TILE))
+    }
+}
+
+/// Full mip chains of the terrain textures, for the GPU map (largest level first).
+pub struct TerrainTextures {
+    pub atlas: Vec<dds::Image>,
+    pub colormap: Vec<dds::Image>,
+    pub water_colormap: Vec<dds::Image>,
+    /// Sea floor; the GPU repeats it every [`UNDERWATER_TILE_PIXELS`] map pixels.
+    pub underwater: Vec<dds::Image>,
+}
+
+impl TerrainTextures {
+    pub fn load(vfs: &Vfs) -> Result<TerrainTextures, TerrainError> {
+        Ok(TerrainTextures {
+            atlas: load_chain(vfs, ATLAS_PATH)?,
+            colormap: load_chain(vfs, COLORMAP_PATH)?,
+            water_colormap: load_chain(vfs, WATER_COLORMAP_PATH)?,
+            underwater: load_chain(vfs, UNDERWATER_PATH)?,
+        })
+    }
+}
+
+/// Decodes every mip level of `path`, keeping only the leading levels that halve as a GPU expects
+/// ([`regular_chain_len`]).
+fn load_chain(vfs: &Vfs, path: &str) -> Result<Vec<dds::Image>, TerrainError> {
+    let bytes = vfs.read(path).map_err(TerrainError::Vfs)?;
+    let d = dds::Dds::parse(&bytes).map_err(|error| TerrainError::Dds { path: path.to_string(), error })?;
+    let mut levels = Vec::new();
+    for level in 0..d.levels().max(1) {
+        levels.push(d.decode(level).map_err(|error| TerrainError::Dds { path: path.to_string(), error })?);
+    }
+    let keep = regular_chain_len(&levels);
+    levels.truncate(keep.max(1));
+    Ok(complete_chain(levels))
+}
+
+/// Adds the missing smaller levels of a mip chain down to 1 × 1, each the mean of 2 × 2 texels of the level above
+/// (an odd last row or column is averaged with itself). Some shipped textures (`colormap_rgb_cityemissivemask_a.dds`)
+/// have no mip levels at all; without them a far camera shows them shimmering.
+pub fn complete_chain(mut levels: Vec<dds::Image>) -> Vec<dds::Image> {
+    while let Some(last) = levels.last() {
+        if last.width <= 1 && last.height <= 1 || last.pixels.len() != last.width as usize * last.height as usize {
+            break;
+        }
+        let (w, h) = ((last.width / 2).max(1), (last.height / 2).max(1));
+        let at = |x: u32, y: u32| {
+            let (x, y) = (x.min(last.width - 1), y.min(last.height - 1));
+            last.pixels[y as usize * last.width as usize + x as usize]
+        };
+        let mut pixels = Vec::with_capacity(w as usize * h as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let quad = [at(2 * x, 2 * y), at(2 * x + 1, 2 * y), at(2 * x, 2 * y + 1), at(2 * x + 1, 2 * y + 1)];
+                pixels.push(std::array::from_fn(|c| {
+                    let sum: u32 = quad.iter().map(|p| u32::from(p[c])).sum();
+                    ((sum + 2) / 4) as u8
+                }));
+            }
+        }
+        levels.push(dds::Image { width: w, height: h, pixels });
+    }
+    levels
+}
+
+/// How many leading levels form a mip chain: level n is `max(1, width >> n)` × `max(1, height >> n)` of level 0 and
+/// holds one RGBA pixel per texel.
+pub fn regular_chain_len(levels: &[dds::Image]) -> usize {
+    let Some(first) = levels.first() else { return 0 };
+    levels
+        .iter()
+        .enumerate()
+        .take_while(|(n, l)| {
+            let shift = u32::try_from(*n).unwrap_or(u32::MAX);
+            let expect = |size: u32| size.checked_shr(shift).unwrap_or(0).max(1);
+            l.width == expect(first.width)
+                && l.height == expect(first.height)
+                && l.pixels.len() == l.width as usize * l.height as usize
+        })
+        .count()
+}
+
 /// What [`paint`] found that it could not draw as intended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerrainReport {
@@ -320,6 +415,28 @@ fn normal_at(normals: &Raster<[u8; 3]>, u: f32, v: f32) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_levels_are_averaged() {
+        let base = dds::Image { width: 3, height: 2, pixels: vec![[0; 4], [4; 4], [8; 4], [12; 4], [16; 4], [20; 4]] };
+        let chain = complete_chain(vec![base]);
+        let sizes: Vec<(u32, u32)> = chain.iter().map(|l| (l.width, l.height)).collect();
+        assert_eq!(sizes, vec![(3, 2), (1, 1)]);
+        assert_eq!(chain[1].pixels, vec![[8; 4]], "mean of 0, 4, 12, 16");
+        assert_eq!(regular_chain_len(&chain), 2);
+        assert_eq!(complete_chain(Vec::new()).len(), 0);
+    }
+
+    #[test]
+    fn mip_chains_must_halve() {
+        let img = |w: u32, h: u32| dds::Image { width: w, height: h, pixels: vec![[0; 4]; (w * h) as usize] };
+        assert_eq!(regular_chain_len(&[img(4, 2), img(2, 1), img(1, 1)]), 3);
+        assert_eq!(regular_chain_len(&[img(4, 2), img(2, 1), img(1, 1), img(1, 1)]), 4, "1 × 1 repeats at the end");
+        assert_eq!(regular_chain_len(&[img(4, 4), img(3, 2), img(1, 1)]), 1);
+        assert_eq!(regular_chain_len(&[]), 0);
+        let short = dds::Image { width: 2, height: 2, pixels: vec![[0; 4]; 3] };
+        assert_eq!(regular_chain_len(&[img(4, 4), short]), 1, "pixel count must match");
+    }
 
     #[test]
     fn sampling_wraps_east_west_and_clamps_north_south() {

@@ -118,7 +118,8 @@ cities, units), `interface/` map-mode sprites.
    whole map on 12 threads, release build); `clausefree --mode terrain` (the default; M switches to political). By
    eye: deserts, forests, mountains with relief, shallow and deep water look like the game's terrain from middle
    and far zoom. Close up (×8) it is blocky: the original samples the full-resolution atlas per screen pixel and
-   blends neighbouring tiles, which needs a GPU shader (next). Not yet: rivers, snow/mud, water surface effects, lighting as in the game.
+   blends neighbouring tiles, which needs a GPU shader (next). Not yet: rivers, snow/mud, water surface effects,
+   lighting as in the game.
    Screenshots: `tools/map_screenshots.ps1` now takes every view in both modes (`terrain_*`, `political_*`).
    **Country colours over the terrain, 2026-12-02** (`render::overlay`, `clausefree --mode overlay`, now the
    default view; M cycles overlay → terrain → political). As the original: the owner's colour is full on the
@@ -129,6 +130,17 @@ cities, units), `interface/` map-mode sprites.
    original's political mode at three zooms (`target/m6/overlay/pair_*.png`): the narrow strong edge and the even
    interior match; the original is paler (snow, not drawn yet) and darker on the night side, and close up it keeps
    almost no fill (needs the GPU shader). The screenshot script takes the `overlay_*` views too.
+   **GPU map shader, 2026-12-02** (`app/src/map.wgsl` and `map_material.rs`; layers prepared headless in `render`:
+   `TerrainTextures` with full mip chains, `TerrainInputs::tile_raster`, `overlay::layers`). The window now draws
+   all three views per screen pixel: the full-resolution atlas (2048 texels, 32 texels per map pixel) with the
+   tiles of the four nearest pixels blended, mip levels (generated where the files have none), linear heights
+   and normals, and the country fill fading with the camera height (`overlay::camera_fade`; the camera height of a
+   view is a calibrated guess, `CANON.md`). Same look as the CPU painter at middle zoom; close up forests, marshes,
+   farmland, mountains and city grids now show as in the original, and the country colour shrinks to a band at
+   the edge as in the original (`europe_x8` filled, `europe_max` bare). No visible line at the east-west seam
+   (checked at ×8). `--export` still writes the CPU images. Pairs: `target/m6/gpu/pair_overlay_*.png`.
+   Differences left: coasts and country edges follow the map pixels (stairs at the closest zoom; the original is
+   smooth), no snow, no rivers, no border lines, no tilted camera or day-night shading, no 3D objects.
 6. **Borders and map modes.** Border textures (`border_*`), widths from `00_graphics.lua`, gradient borders, the zoom
    at which the political colour fades in and out.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.

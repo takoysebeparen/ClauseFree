@@ -6,8 +6,9 @@ use std::path::PathBuf;
 pub const DEFAULT_WINDOW: (u32, u32) = (1600, 900);
 /// Closest zoom: one map pixel covers this many screen pixels.
 pub const MAX_MAGNIFICATION: f32 = 16.0;
-/// Frames rendered before an automatic screenshot, so that the map texture is on the GPU.
-pub const SCREENSHOT_AFTER_FRAMES: u32 = 30;
+/// Frames rendered before an automatic screenshot, so that the map textures are on the GPU and the map shader is
+/// compiled (Bevy compiles pipelines in the background; until then the map is not drawn).
+pub const SCREENSHOT_AFTER_FRAMES: u32 = 120;
 
 /// Which painted view is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -146,6 +147,22 @@ pub fn clamp_center(center: (f32, f32), scale: f32, map: (u32, u32), window: (f3
     (wrap_x(center.0, map.0), y)
 }
 
+/// Height of the original's map camera (world units = map pixels) per map pixel of view width.
+///
+/// **Calibrated guess** (`docs/CANON.md`, "Country colours over the terrain"): no file gives the original's camera
+/// height for a view. The shaders fade the country colour by camera height (`render::overlay::camera_fade`), and
+/// oracle M1 shows a well-filled interior at `europe_x8` (about 200 map pixels across) and none at `europe_max`
+/// (about 100). Compared by eye at 1.0, 1.33 and 1.7: 1.7 matches both shots; below it `europe_x8` keeps only a
+/// thin band. The first guess (the whole map width at `NFrontend.CAMERA_MAX_HEIGHT` = 3000, i.e. 0.53) was clearly
+/// too low. To be replaced by a measurement of the original's camera.
+pub const CAMERA_HEIGHT_PER_VIEW_PIXEL: f32 = 1.7;
+
+/// Height of the original's camera that would show as much map width as our view does
+/// ([`CAMERA_HEIGHT_PER_VIEW_PIXEL`]).
+pub fn camera_height(scale: f32, window_width: f32) -> f32 {
+    scale * window_width * CAMERA_HEIGHT_PER_VIEW_PIXEL
+}
+
 /// World position (origin at the map centre, y up) of the centre of map pixel `(x, y)` (origin top-left, y down).
 pub fn pixel_to_world(x: f32, y: f32, map: (u32, u32)) -> (f32, f32) {
     (x + 0.5 - map.0 as f32 / 2.0, map.1 as f32 / 2.0 - (y + 0.5))
@@ -213,6 +230,14 @@ mod tests {
         assert_eq!(clamp_center((f32::NAN, f32::INFINITY), 1.0, map, win), (0.0, 0.0));
         assert_eq!(pixel_to_world(0.0, 0.0, map), (-2815.5, 1023.5));
         assert_eq!(pixel_to_world(5631.0, 2047.0, map), (2815.5, -1023.5));
+    }
+
+    #[test]
+    fn camera_height_follows_the_visible_width() {
+        // 200 map pixels across (`europe_x8`): 340; 100 (`europe_max`): 170; closest zoom in 1600 pixels: 100 × 1.7.
+        assert!((camera_height(0.125, 1600.0) - 340.0).abs() < 1e-3);
+        assert!((camera_height(0.0625, 1600.0) - 170.0).abs() < 1e-3);
+        assert!((camera_height(1.0 / MAX_MAGNIFICATION, 1600.0) - 170.0).abs() < 1e-3);
     }
 
     #[test]

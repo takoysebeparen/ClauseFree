@@ -12,11 +12,11 @@
 //!   and clamped outside. Chosen over comparing the plain area because only it gives the narrow edge band with an
 //!   even interior seen in the original (oracle M1, `europe_x2`); the plain area gives every large country a 25-pixel
 //!   soft fade.
-//! - Opacity: 1 on the edge, falling linearly with depth into the band to an interior floor. The floor comes from the
-//!   camera height; [`far_camera_interior_opacity`] is the floor with the camera at its highest (shader constants
-//!   below). **Guess:** the fall is linear in the Euclidean distance to the edge.
-//! - Painted on the CPU for the far camera only; the near-camera look (a thin band, almost no fill) needs the GPU
-//!   and is to come with it.
+//! - Opacity: 1 on the edge, falling with depth into the band at a rate set by the camera height ([`camera_fade`]):
+//!   with the camera high the interior keeps 0.4 of the colour, close up only a thin band at the edge stays.
+//!   **Guess:** the fall is linear in the Euclidean distance to the edge.
+//! - [`paint`] paints on the CPU at one camera height (used for `--export` and tests). The window draws the same with
+//!   the GPU from [`layers`] at the current camera height.
 //! - Water, unowned land and owners without a colour are left as terrain.
 
 use std::collections::{BTreeMap, HashMap};
@@ -29,6 +29,11 @@ use map::{NO_PROVINCE, ProvinceMap, Raster};
 use crate::colors::political_color;
 use crate::political::{PoliticalLayout, ProvinceClass};
 
+/// `GB_CAM_MIN` (`gfx/FX/constants.fxh`): camera height (world units = map pixels) at and below which the fill is
+/// at its thinnest.
+pub const GB_CAM_MIN: f32 = 100.0;
+/// `GB_CAM_MAX` (`gfx/FX/constants.fxh`): camera height at and above which the fill is at its fullest.
+pub const GB_CAM_MAX: f32 = 350.0;
 /// `GB_CAM_MAX_FILLING_CLAMP` (`gfx/FX/constants.fxh`): the camera term of the fill is clamped to this at the
 /// highest camera.
 pub const GB_CAM_MAX_FILLING_CLAMP: f32 = 0.8;
@@ -37,12 +42,22 @@ pub const GB_THRESHOLD: f32 = 0.05;
 /// `GB_THRESHOLD2` (`gfx/FX/constants.fxh`): width of that fade in the camera term.
 pub const GB_THRESHOLD2: f32 = 0.25;
 
-/// Opacity of the country colour deep inside a country with the camera at its highest, from the shader constants
-/// above: the camera term is `1 − GB_CAM_MAX_FILLING_CLAMP` and the interior keeps `1 − (term − GB_THRESHOLD) /
-/// GB_THRESHOLD2` of the colour (0.4 with the shipped values).
-pub fn far_camera_interior_opacity() -> f32 {
-    let term = 1.0 - GB_CAM_MAX_FILLING_CLAMP;
-    (1.0 - (term - GB_THRESHOLD) / GB_THRESHOLD2).clamp(0.0, 1.0)
+/// How fast the colour fades with depth into the band at camera height `height`: the opacity at relative depth `d`
+/// (0 on the edge, 1 at the band width and beyond) is `1 − min(d × fade, 1)`. From the shader constants above: the
+/// camera height is normalised between `GB_CAM_MIN` and `GB_CAM_MAX`, clamped at `GB_CAM_MAX_FILLING_CLAMP`, turned
+/// into the term `1 − that`, and the fade is `(term − GB_THRESHOLD) / GB_THRESHOLD2`. With the shipped values the
+/// fade is 0.6 from a height of 300 up (the interior keeps 0.4 of the colour) and 3.8 at 100 and below (only the
+/// outer quarter of the band keeps any colour).
+pub fn camera_fade(height: f32) -> f32 {
+    let h = if height.is_finite() { height } else { GB_CAM_MAX };
+    let normalised = ((h.clamp(GB_CAM_MIN, GB_CAM_MAX) - GB_CAM_MIN) / (GB_CAM_MAX - GB_CAM_MIN)).clamp(0.0, 1.0);
+    let term = 1.0 - normalised.min(GB_CAM_MAX_FILLING_CLAMP);
+    ((term - GB_THRESHOLD) / GB_THRESHOLD2).max(0.0)
+}
+
+/// [`camera_fade`] with the camera at its highest (0.6 with the shipped values).
+pub fn far_camera_fade() -> f32 {
+    camera_fade(f32::INFINITY)
 }
 
 const DEFINES_SECTION: &str = "NDefines.NGraphics";
@@ -75,12 +90,12 @@ pub struct OverlayStyle {
     pub thickness: (f32, f32),
     /// Country size (square root of its area in province-map pixels) at which those widths apply.
     pub size: (f32, f32),
-    /// Opacity of the colour deep inside a country (0..=1); the edge is always 1.
-    pub interior_opacity: f32,
+    /// How fast the colour fades with depth into the band ([`camera_fade`]).
+    pub fade: f32,
 }
 
 impl OverlayStyle {
-    /// Widths and sizes from the defines, interior opacity for the far camera.
+    /// Widths and sizes from the defines, fade for the far camera.
     pub fn from_defines(defines: &Defines) -> Result<OverlayStyle, OverlayError> {
         let number = |key: &str| -> Result<f32, OverlayError> {
             let value = defines
@@ -94,7 +109,7 @@ impl OverlayStyle {
                 number("GRADIENT_BORDERS_THICKNESS_COUNTRY_HIGH")?,
             ),
             size: (number("GRADIENT_BORDERS_FIELD_COUNTRY_LOW")?, number("GRADIENT_BORDERS_FIELD_COUNTRY_HIGH")?),
-            interior_opacity: far_camera_interior_opacity(),
+            fade: far_camera_fade(),
         })
     }
 
@@ -114,9 +129,109 @@ impl OverlayStyle {
 
     /// Opacity of the colour at `distance` map pixels from the country's edge (0 on the edge pixel itself).
     pub fn opacity(&self, distance: f32, band_width: f32) -> f32 {
-        let depth = (distance / band_width.max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
-        let floor = self.interior_opacity.clamp(0.0, 1.0);
-        1.0 - depth * (1.0 - floor)
+        1.0 - (relative_depth(distance, band_width) * self.fade.max(0.0)).min(1.0)
+    }
+}
+
+/// Depth into the band: 0 on the edge, 1 at the band width and beyond.
+fn relative_depth(distance: f32, band_width: f32) -> f32 {
+    (distance / band_width.max(f32::MIN_POSITIVE)).clamp(0.0, 1.0)
+}
+
+/// Per-pixel inputs of the GPU overlay: the owner's colour and the relative depth into its band.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayLayers {
+    /// Owner's colour; alpha 255 where a colour is drawn, and all four channels 0 on water, unowned land and owners
+    /// without a colour (so the colour is "premultiplied": filtering between the two keeps the colour's hue).
+    pub colour: Raster<[u8; 4]>,
+    /// Relative depth into the band ([`OverlayStyle::opacity`]) × 255, rounded; 255 where no colour is drawn.
+    pub depth: Raster<u8>,
+}
+
+/// The owners' colours of the country files.
+pub fn owner_colours(layout: &PoliticalLayout, db: &Database) -> BTreeMap<Tag, [u8; 3]> {
+    let mut colours = BTreeMap::new();
+    for class in layout.classes.values() {
+        if let ProvinceClass::Land { owner: Some(tag), .. } = class
+            && let Some(colour) = db.countries.get(*tag).and_then(political_color)
+        {
+            colours.insert(*tag, colour);
+        }
+    }
+    colours
+}
+
+/// The layers the GPU overlay reads; band widths from `style` (its fade is not used: the GPU applies its own).
+pub fn layers(
+    map: &ProvinceMap,
+    layout: &PoliticalLayout,
+    colours: &BTreeMap<Tag, [u8; 3]>,
+    style: &OverlayStyle,
+) -> OverlayLayers {
+    use rayon::prelude::*;
+    let field = CountryField::build(map, layout, colours, style);
+    let (w, h) = (map.width(), map.height());
+    let (colour, depth): (Vec<[u8; 4]>, Vec<u8>) = (0..field.keys.len())
+        .into_par_iter()
+        .map(|i| match field.colour_at(i) {
+            Some(c) => {
+                let d = relative_depth(field.distance[i], field.band[usize::from(field.keys[i])]);
+                ([c[0], c[1], c[2], 255], (d * 255.0).round() as u8)
+            }
+            None => ([0, 0, 0, 0], 255),
+        })
+        .unzip();
+    OverlayLayers {
+        colour: Raster::from_vec(w, h, colour).unwrap_or_else(|| Raster::from_fn(0, 0, |_, _| [0; 4])),
+        depth: Raster::from_vec(w, h, depth).unwrap_or_else(|| Raster::from_fn(0, 0, |_, _| 0)),
+    }
+}
+
+/// Owner key, band width and edge distance per pixel.
+struct CountryField {
+    /// Per pixel: 0 = nothing drawn, k = owner `owner_colour[k − 1]`.
+    keys: Vec<u16>,
+    owner_colour: Vec<[u8; 3]>,
+    /// Band width per key.
+    band: Vec<f32>,
+    distance: Vec<f32>,
+}
+
+impl CountryField {
+    fn build(
+        map: &ProvinceMap,
+        layout: &PoliticalLayout,
+        colours: &BTreeMap<Tag, [u8; 3]>,
+        style: &OverlayStyle,
+    ) -> CountryField {
+        // Keys follow the order of `colours` (a BTreeMap), so they are deterministic.
+        let key_of_tag: BTreeMap<Tag, u16> = colours.keys().zip(1u16..).map(|(t, k)| (*t, k)).collect();
+        let owner_colour: Vec<[u8; 3]> = colours.values().copied().collect();
+        let mut key_of_province: HashMap<u32, u16> = HashMap::new();
+        for (id, class) in &layout.classes {
+            if let ProvinceClass::Land { owner: Some(tag), .. } = class
+                && let Some(&key) = key_of_tag.get(tag)
+            {
+                key_of_province.insert(id.0, key);
+            }
+        }
+        let keys: Vec<u16> = map
+            .ids()
+            .as_slice()
+            .iter()
+            .map(|&id| if id == NO_PROVINCE { 0 } else { key_of_province.get(&id).copied().unwrap_or(0) })
+            .collect();
+        let mut area = vec![0u64; owner_colour.len() + 1];
+        for &k in &keys {
+            area[usize::from(k)] += 1;
+        }
+        let band: Vec<f32> = area.iter().map(|&a| style.band_width(a)).collect();
+        let distance = edge_distance(&keys, map.width() as usize, map.height() as usize);
+        CountryField { keys, owner_colour, band, distance }
+    }
+
+    fn colour_at(&self, i: usize) -> Option<[u8; 3]> {
+        usize::from(self.keys[i]).checked_sub(1).and_then(|k| self.owner_colour.get(k)).copied()
     }
 }
 
@@ -128,15 +243,7 @@ pub fn paint(
     terrain: &Raster<[u8; 4]>,
     style: &OverlayStyle,
 ) -> Result<Raster<[u8; 4]>, OverlayError> {
-    let mut colours = BTreeMap::new();
-    for class in layout.classes.values() {
-        if let ProvinceClass::Land { owner: Some(tag), .. } = class
-            && let Some(colour) = db.countries.get(*tag).and_then(political_color)
-        {
-            colours.insert(*tag, colour);
-        }
-    }
-    paint_with_colours(map, layout, &colours, terrain, style)
+    paint_with_colours(map, layout, &owner_colours(layout, db), terrain, style)
 }
 
 /// [`paint`] with the owners' colours given directly (owners missing from `colours` are left as terrain).
@@ -153,40 +260,13 @@ pub fn paint_with_colours(
         return Err(OverlayError::Size { terrain: (terrain.width(), terrain.height()), map: (w, h) });
     }
 
-    // Owner key per province: 0 = nothing drawn, 1.. = index into `owner_colour` + 1. Keys follow the order of
-    // `colours` (a BTreeMap), so they are deterministic.
-    let key_of_tag: BTreeMap<Tag, u16> = colours.keys().zip(1u16..).map(|(t, k)| (*t, k)).collect();
-    let owner_colour: Vec<[u8; 3]> = colours.values().copied().collect();
-    let mut key_of_province: HashMap<u32, u16> = HashMap::new();
-    for (id, class) in &layout.classes {
-        if let ProvinceClass::Land { owner: Some(tag), .. } = class
-            && let Some(&key) = key_of_tag.get(tag)
-        {
-            key_of_province.insert(id.0, key);
-        }
-    }
-    let keys: Vec<u16> = map
-        .ids()
-        .as_slice()
-        .iter()
-        .map(|&id| if id == NO_PROVINCE { 0 } else { key_of_province.get(&id).copied().unwrap_or(0) })
-        .collect();
-
-    let mut area = vec![0u64; owner_colour.len() + 1];
-    for &k in &keys {
-        area[usize::from(k)] += 1;
-    }
-    let band: Vec<f32> = area.iter().map(|&a| style.band_width(a)).collect();
-
-    let distance = edge_distance(&keys, w as usize, h as usize);
-
-    let pixels: Vec<[u8; 4]> = (0..keys.len())
+    let field = CountryField::build(map, layout, colours, style);
+    let pixels: Vec<[u8; 4]> = (0..field.keys.len())
         .into_par_iter()
         .map(|i| {
             let base = terrain.as_slice()[i];
-            let key = usize::from(keys[i]);
-            let Some(colour) = key.checked_sub(1).and_then(|k| owner_colour.get(k)) else { return base };
-            let alpha = style.opacity(distance[i], band[key]);
+            let Some(colour) = field.colour_at(i) else { return base };
+            let alpha = style.opacity(field.distance[i], field.band[usize::from(field.keys[i])]);
             let mix =
                 |t: u8, c: u8| (f32::from(t) + (f32::from(c) - f32::from(t)) * alpha).round().clamp(0.0, 255.0) as u8;
             [mix(base[0], colour[0]), mix(base[1], colour[1]), mix(base[2], colour[2]), 255]
@@ -327,8 +407,14 @@ mod tests {
 
     #[test]
     fn style_numbers() {
-        assert!((far_camera_interior_opacity() - 0.4).abs() < 1e-6);
-        let style = OverlayStyle { thickness: (5.0, 25.0), size: (300.0, 9000.0), interior_opacity: 0.4 };
+        assert!((far_camera_fade() - 0.6).abs() < 1e-6);
+        assert!((camera_fade(3000.0) - 0.6).abs() < 1e-6);
+        assert!((camera_fade(300.0) - 0.6).abs() < 1e-6, "the clamp at 0.8 is reached at 300");
+        assert!((camera_fade(225.0) - 1.8).abs() < 1e-5, "halfway: term 0.5, (0.5 − 0.05) / 0.25");
+        assert!((camera_fade(100.0) - 3.8).abs() < 1e-5);
+        assert!((camera_fade(10.0) - 3.8).abs() < 1e-5);
+        assert!((camera_fade(f32::NAN) - 0.6).abs() < 1e-6);
+        let style = OverlayStyle { thickness: (5.0, 25.0), size: (300.0, 9000.0), fade: 0.6 };
         assert_eq!(style.band_width(0), 5.0);
         assert_eq!(style.band_width(300 * 300), 5.0);
         assert_eq!(style.band_width(4650 * 4650), 15.0);
@@ -338,5 +424,8 @@ mod tests {
         assert!((style.opacity(5.0, 10.0) - 0.7).abs() < 1e-6);
         assert!((style.opacity(10.0, 10.0) - 0.4).abs() < 1e-6);
         assert!((style.opacity(f32::INFINITY, 10.0) - 0.4).abs() < 1e-6);
+        let near = OverlayStyle { fade: 3.8, ..style };
+        assert_eq!(near.opacity(5.0, 10.0), 0.0, "close up the middle of the band is bare");
+        assert!((near.opacity(1.0, 10.0) - 0.62).abs() < 1e-5);
     }
 }
