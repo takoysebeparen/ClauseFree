@@ -8,7 +8,7 @@ use data::states::StateId;
 use data::strategic_regions::RegionId;
 use data::{Database, LoadOptions, Tag};
 use map::{ProvinceMap, Raster};
-use render::borders::{self, BorderStyle, Line, LineKind, SegmentGrid};
+use render::borders::{self, BorderRules, BorderStyle, Line, LineKind, SegmentGrid};
 use render::{PoliticalLayout, ProvinceClass};
 
 fn tag(t: &str) -> Tag {
@@ -23,7 +23,7 @@ fn tag(t: &str) -> Tag {
 ///   3: C C C C S T
 /// ```
 /// The map wraps: column 5 touches column 0 (sea against land: a coast, no line).
-fn sample() -> (ProvinceMap, PoliticalLayout, BTreeMap<ProvinceId, RegionId>) {
+fn sample() -> (ProvinceMap, PoliticalLayout, BorderRules) {
     let mut report = data::report::Report::default();
     let csv = "0;0;0;0;land;false;unknown;0\n\
                1;10;0;0;land;false;plains;1\n\
@@ -53,7 +53,7 @@ fn sample() -> (ProvinceMap, PoliticalLayout, BTreeMap<ProvinceId, RegionId>) {
     layout.classes.insert(ProvinceId(5), ProvinceClass::Water { lake: false });
     layout.classes.insert(ProvinceId(6), ProvinceClass::Water { lake: false });
     let regions = BTreeMap::from([(ProvinceId(5), RegionId(1)), (ProvinceId(6), RegionId(2))]);
-    (map, layout, regions)
+    (map, layout, BorderRules { regions, ..BorderRules::default() })
 }
 
 fn of_kind(lines: &[Line], kind: LineKind) -> Vec<&Line> {
@@ -76,13 +76,13 @@ fn kinds_between_classes() {
     assert_eq!(LineKind::between(sea, land("AAA", 1), r1, r1), None, "coast");
     assert_eq!(LineKind::between(lake, sea, r1, r1), None);
     assert_eq!(LineKind::between(lake, lake, r1, r1), None);
-    assert_eq!(LineKind::ALL.map(LineKind::index), [0, 1, 2, 3, 4]);
+    assert_eq!(LineKind::ALL.map(LineKind::index), [0, 1, 2, 3, 4, 5, 6, 7]);
 }
 
 #[test]
 fn lines_follow_pixel_edges_and_meet_at_junctions() {
-    let (map, layout, regions) = sample();
-    let lines = borders::lines(&map, &layout, &regions);
+    let (map, layout, rules) = sample();
+    let lines = borders::lines(&map, &layout, &rules);
     for l in &lines {
         println!("{:?} closed={} {:?}", l.kind, l.closed, l.points);
     }
@@ -126,6 +126,40 @@ fn lines_follow_pixel_edges_and_meet_at_junctions() {
 }
 
 #[test]
+fn impassable_and_demilitarized_borders() {
+    let (map, layout, rules) = sample();
+    let kinds = |rules: &BorderRules| -> Vec<LineKind> {
+        let mut k: Vec<LineKind> = borders::lines(&map, &layout, rules).iter().map(|l| l.kind).collect();
+        k.sort();
+        k
+    };
+    // State 2 (B) demilitarised: its state border with A and its country border with C take the highlight; the
+    // province line D | A and the sea-region line stay; B's coast stays bare.
+    let dmz = BorderRules { demilitarized: [StateId(2)].into(), ..rules.clone() };
+    assert_eq!(
+        kinds(&dmz),
+        vec![
+            LineKind::Province,
+            LineKind::Country,
+            LineKind::SeaRegion,
+            LineKind::DemilitarizedState,
+            LineKind::DemilitarizedCountry,
+        ]
+    );
+    // State 1 (D and A) impassable: its outline against B and C becomes impassable, D | A inside it stays a
+    // province line; C | B is not on its outline.
+    let impassable = BorderRules { impassable_states: [StateId(1)].into(), ..rules.clone() };
+    assert_eq!(
+        kinds(&impassable),
+        vec![LineKind::Province, LineKind::Country, LineKind::Impassable, LineKind::Impassable, LineKind::SeaRegion]
+    );
+    // An impassable adjacency between D (4) and A (1) overrides their province line.
+    let pair = BorderRules { impassable_pairs: [(ProvinceId(1), ProvinceId(4))].into(), ..rules };
+    assert!(borders::lines(&map, &layout, &pair).iter().any(|l| l.kind == LineKind::Impassable));
+    assert!(!borders::lines(&map, &layout, &pair).iter().any(|l| l.kind == LineKind::Province));
+}
+
+#[test]
 fn loops_and_the_segment_grid() {
     // A 3 × 3 island of province 2 in province 1, both land of one state: one closed province loop.
     let mut report = data::report::Report::default();
@@ -145,7 +179,7 @@ fn loops_and_the_segment_grid() {
     let mut layout = PoliticalLayout::default();
     layout.classes.insert(ProvinceId(1), land);
     layout.classes.insert(ProvinceId(2), land);
-    let lines = borders::lines(&map, &layout, &BTreeMap::new());
+    let lines = borders::lines(&map, &layout, &BorderRules::default());
     assert_eq!(lines.len(), 1);
     let island = &lines[0];
     assert!(island.closed);
@@ -182,8 +216,9 @@ fn real_border_lines() {
     let style = BorderStyle::from_defines(&db.defines).expect("border defines");
     assert_eq!(style.width, 1.5, "BORDER_WIDTH in 00_graphics.lua 1.20");
     assert_eq!((style.province_fade, style.state_fade), ((200.0, 300.0), (400.0, 500.0)));
+    assert_eq!(style.demilitarized, [1.0, 0.06, 0.0, 0.9], "BORDER_COLOR_DEMILITARIZED_* in 1.20");
 
-    let profiles = borders::load_profiles(&vfs).expect("border textures");
+    let profiles = borders::load_profiles(&vfs, &style).expect("border textures");
     for (kind, p) in LineKind::ALL.iter().zip(&profiles) {
         let total = p.cumulative()[borders::PROFILE_SAMPLES];
         println!(
@@ -194,9 +229,19 @@ fn real_border_lines() {
         assert!(total[3] > 0.05 && total[3] < 1.0);
     }
 
-    let regions = borders::regions(&db);
+    let rules = BorderRules::from_database(&db);
+    println!(
+        "demilitarised states {:?}, {} impassable states, {} impassable pairs",
+        rules.demilitarized,
+        rules.impassable_states.len(),
+        rules.impassable_pairs.len()
+    );
+    // Rhineland (42), Moselland (51), Danzig (85), Baden (978) in their plain history; Bursa's is inside an `if`.
+    for id in [42, 51, 85, 978] {
+        assert!(rules.demilitarized.contains(&StateId(id)), "state {id}");
+    }
     let started = std::time::Instant::now();
-    let lines = borders::lines(&map, &layout, &regions);
+    let lines = borders::lines(&map, &layout, &rules);
     let grid = SegmentGrid::build(&lines, (map.width(), map.height()));
     println!(
         "{} lines, {} segments, {} grid entries in {:?}",

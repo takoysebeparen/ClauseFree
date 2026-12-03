@@ -126,8 +126,9 @@ struct BorderLayers {
 
 fn load_border_layers(game: &Game) -> Result<BorderLayers, String> {
     let style = BorderStyle::from_defines(&game.db.defines).map_err(|e| e.to_string())?;
-    let profiles = render::borders::load_profiles(&game.vfs).map_err(|e| e.to_string())?;
-    let lines = render::borders::lines(&game.map, &game.layout, &render::borders::regions(&game.db));
+    let profiles = render::borders::load_profiles(&game.vfs, &style).map_err(|e| e.to_string())?;
+    let rules = render::borders::BorderRules::from_database(&game.db);
+    let lines = render::borders::lines(&game.map, &game.layout, &rules);
     let grid = SegmentGrid::build(&lines, (game.map.width(), game.map.height()));
     eprintln!("borders: {} lines, {} segments", lines.len(), grid.segments.len());
     Ok(BorderLayers { style, profiles, grid })

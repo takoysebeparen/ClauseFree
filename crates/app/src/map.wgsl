@@ -57,7 +57,7 @@ struct FragmentInput {
 
 const NO_TILE: u32 = 255u;
 // Line kinds, in drawing order (render::borders::LineKind::ALL).
-const LINE_KINDS: u32 = 5u;
+const LINE_KINDS: u32 = 8u;
 const KIND_PROVINCE: u32 = 0u;
 const KIND_STATE: u32 = 1u;
 const FAR_AWAY: f32 = 1.0e9;
@@ -131,7 +131,7 @@ fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
     // Segments farther than this cannot touch the pixel. The 2 × 2 cells around it hold every segment that close as
     // long as the reach is at most half a cell.
     let reach = min(0.5 * (width + footprint), 0.5 * params.borders.y);
-    var nearest = array<f32, 5>(FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY);
+    var nearest = array<f32, 8>(FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY);
     let low = grid_cell(pos - vec2(reach));
     let high = grid_cell(pos + vec2(reach));
     let columns = u32(params.borders.z);

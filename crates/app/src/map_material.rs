@@ -296,7 +296,12 @@ mod tests {
 
     #[test]
     fn border_inputs() {
-        let style = BorderStyle { width: 1.5, province_fade: (200.0, 300.0), state_fade: (400.0, 500.0) };
+        let style = BorderStyle {
+            width: 1.5,
+            province_fade: (200.0, 300.0),
+            state_fade: (400.0, 500.0),
+            demilitarized: [1.0, 0.06, 0.0, 0.9],
+        };
         let grid = SegmentGrid::build(&[], (5632, 2048));
         let mut p = MapParams::new((5632, 2048), &terrain::TerrainStyle::default(), MapMode::Overlay, 0.6);
         assert_eq!(p.lines.z, 0.0, "lines off until set");
@@ -313,9 +318,9 @@ mod tests {
         let profile = BorderProfile { samples: vec![[0.0, 0.0, 0.0, 1.0]; render::borders::PROFILE_SAMPLES] };
         let image = profile_texture(&[profile]);
         assert_eq!(image.texture_descriptor.size.width, 257);
-        assert_eq!(image.texture_descriptor.size.height, 5);
+        assert_eq!(image.texture_descriptor.size.height, 8, "one row per line kind");
         let data = image.data.as_ref().map(Vec::len);
-        assert_eq!(data, Some(257 * 5 * 16));
+        assert_eq!(data, Some(257 * 8 * 16));
         // Last entry of the first row: alpha summed to 1.
         let bytes = image.data.as_deref().unwrap_or_default();
         let at = (256 * 16) + 12;

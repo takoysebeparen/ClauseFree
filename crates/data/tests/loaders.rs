@@ -161,6 +161,7 @@ state={
 		}
 		add_core_of = COR
 		add_core_of = FRA
+		set_demilitarized_zone = yes
 		1939.1.1 = { owner = ITA }
 		set_variable = { x = 1 }
 	}
@@ -195,6 +196,7 @@ fn states_static_data_and_plain_history() {
     assert_eq!(naval.len(), 2);
     assert!(naval[1].conditional && naval[1].level == 1 && naval[1].building == "naval_headquarters");
     assert_eq!(h.dated.len(), 1);
+    assert!(h.demilitarized);
     // Reported: the duplicate category, the unknown key, the missing id; deferred: date, effect, building trigger.
     assert_eq!(report.count(&IssueKind::Duplicate), 1);
     assert_eq!(report.count(&IssueKind::UnknownKey), 1);

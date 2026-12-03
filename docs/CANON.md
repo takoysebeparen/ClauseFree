@@ -1138,17 +1138,34 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     peak of alpha 219 over most of the width.
   - `PROVINCE_BORDER_FADE_NEAR = 200`, `_FAR = 300`, `STATE_BORDER_FADE_NEAR = 400`, `_FAR = 500`
     (`00_graphics.lua`, no comment on their unit).
+  - Highlight (`border.shader`, numbers only): strength = `smoothstep(0, 1, 0.8 − |across − 0.5| + 0.15 ×
+    sin(2.5 × time))` × the highlight's alpha (`across` 0..1 over the strip); the highlight colour × (strength −
+    0.35 × texel alpha, clamped) is added to the texel's colour, and the alpha becomes at least strength − 0.2.
+    `BORDER_COLOR_DEMILITARIZED_R/G/B/A = 1.0, 0.06, 0.0, 0.9` (`NGraphics`).
+  - Demilitarised states at the start: `set_demilitarized_zone = yes` in the state's history (1.20: Rhineland 42,
+    Moselland 51, Danzig 85, Samoa 726, Baden 978 written plainly; Bursa 340 inside `if = { limit = { has_dlc =
+    ... } }`, not read). Impassable: `adjacencies.csv` lines of type `impassable` (93 on 1.20) and states with
+    `impassable = yes` (21; Central Australia's line is commented out).
 - Observed (oracle M1 shots, `target/m6/original/political_*`): province lines on land and at sea at `europe_x8` and
   `europe_max`; at `europe_x2` no province or state lines on land, but thin dark lines between countries, faint
   lines between sea provinces and darker ones between strategic regions at sea; fully zoomed out the sea lines are
-  still continuous, faint, about one screen pixel wide. No line along coasts at any zoom. The Rhineland's red
-  border (`BORDER_COLOR_DEMILITARIZED_*`) and dashed red strait crossings are drawn too (not by us yet).
+  still continuous, faint, about one screen pixel wide. No line along coasts at any zoom. Demilitarised states
+  are outlined in red on their land borders only (Rhineland at `europe_x8`; Danzig at `europe_x2`: red against
+  Poland and Germany, none along its coast); at `europe_x8` the red band is about 10 screen pixels wide and its
+  middle measures (203–212, 72–80, 57–83). Dashed red strait crossings are drawn too (not by us yet). No shot
+  shows an impassable border.
   The straight north-south line the original shows in the sea at the east-west seam is a border: sea and
   sea-region borders lie exactly on the map's first column (`provinces.bmp`; counted in `render::borders::lines`).
 - Ours (`render::borders`, drawn by `app/src/map.wgsl`, own code):
   - Line kinds (**guess** from the texture names and the shots): land against land by owner (country), state,
-    province; sea against sea by strategic region (sea region) or not (sea); coasts, lakes and impassable borders
-    get none (impassable: not drawn yet).
+    province; sea against sea by strategic region (sea region) or not (sea); coasts and lakes get none.
+  - Impassable (**guess**, not compared with the original): the borders of impassable adjacency pairs and the
+    outline of impassable states (against land that is not impassable) take the impassable texture instead of
+    their province, state or country line; the brown pattern along it is averaged away (profile, below).
+  - Demilitarised: land borders between a demilitarised state and any other state take the state or country line
+    with the highlight above, without the pulse (the sine at 0); they do not fade with the camera (the shots show
+    them at `europe_x2`, where state lines are gone). Two adjacent demilitarised states get the line between them
+    too (**guess**).
   - Geometry (**ours**): chains of pixel edges between one pair of provinces, from junction to junction, through
     the middles of the edges, smoothed 3 times with fixed ends. How the original builds and smooths its strips is
     not known; its lines are smooth.
@@ -1162,11 +1179,15 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     the camera height of the country colours (1.7 × width), which would hide province lines at `europe_x8`; the
     shots bound the factor between 0.625 and 1.0. Sea, country and sea-region lines do not fade.
 - Differences still seen (pairs `target/m6/borders/pair_*.png`): the original's lines are shaded with the terrain
-  (shadow, night side); the demilitarised and strait markings, the selection outline and impassable borders are
-  missing; at the closest zoom our state lines read as broad grey bands (the texture's width), the original's
-  look narrower (cause not known).
-- Test: `render::borders` unit tests, `crates/render/tests/borders.rs` (synthetic maps; real map with `HOI4_DIR`:
-  35 786 lines, 823 539 segments on 1.20), `app::view` and `map_material` tests, oracle M1 by eye.
+  (shadow, night side); the strait markings and the selection outline are missing; at the closest zoom our state
+  lines read as broad grey bands (the texture's width), the original's look narrower (cause not known). Our
+  demilitarised red is about half as bright: (117, 31, 21) in the middle at `europe_x8` (`target/m6/borders2/`)
+  against the original's (203–212, 72–80, 57–83). Not explained; candidates: the pulse's phase in the shot, the
+  original's distance fog (its whole map is paler than ours), a blending step not known. Not tuned by hand.
+- Test: `render::borders` unit tests (incl. the highlight), `crates/render/tests/borders.rs` (synthetic maps with
+  impassable and demilitarised states; real map with `HOI4_DIR`: 35 786 lines, 823 539 segments on 1.20, of them
+  437 impassable and 66 demilitarised lines), `data` loader test, `app::view` and `map_material` tests, oracle M1
+  by eye and by pixel values.
 
 ### Map camera, wrap-around and map modes (oracle M1)
 - Status: verified by observation (screenshots, game 1.20.1.0.0fd1, settings in `oracle/README.md`, M1)

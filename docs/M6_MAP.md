@@ -151,9 +151,16 @@ cities, units), `interface/` map-mode sprites.
    storage buffers); 35 786 lines, 823 539 segments, built in about 0.5 s (release). Compared with the original's
    shots (`target/m6/borders/pair_*.png`) at `world`, `europe_x2`, `europe_x8` and `europe_max`: the line kinds,
    widths and darkness look close (the assistant's comparison; the maintainer's review is pending); lines are smooth and meet at junctions; lines cross the east-west seam
-   without a break (checked at ×8). Not yet: impassable borders, demilitarised and strait markings, the selection
-   outline, shading of the lines. Not checked: a live zoom in the window (screenshots only); frame rate not
-   measured.
+   without a break (checked at ×8). Not yet: strait markings, the selection outline, shading of the lines. Not
+   checked: a live zoom in the window (screenshots only); frame rate not measured.
+   **Impassable and demilitarised borders, 2026-12-03** (`render::borders::BorderRules`; `data` now reads a plain
+   `set_demilitarized_zone` in state history). Demilitarised states (Rhineland, Moselland, Baden, Danzig, Samoa at
+   the 1936 start) are outlined in red on their land borders with the shader's highlight rule and
+   `BORDER_COLOR_DEMILITARIZED_*`; the outline matches the original's place and width, but our red is about half
+   as bright (measured, not explained, `CANON.md`). Impassable borders (adjacency pairs, outlines of impassable
+   states) use `border_impassable`: a guess, no shot of the original shows one yet. Shots:
+   `target/m6/borders2/`. Next for borders: an oracle shot of an impassable border, of the Danish straits close
+   up and of the Rhineland at several zooms (pulse phase), then strait markings.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
 8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
    `CANON.md` as accepted.

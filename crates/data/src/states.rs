@@ -1,8 +1,9 @@
 //! States: `history/states/*.txt`, one or more `state = { ... }` per file.
 //!
 //! The static part (provinces, manpower, category, resources) and the plain start-of-game history (owner,
-//! controller, cores, claims, victory points, buildings) are read here. Everything else inside `history` is script
-//! (effects such as `set_variable`, `if`, dated blocks) and is *deferred* to the script VM.
+//! controller, cores, claims, victory points, buildings, a plain `set_demilitarized_zone`) are read here. Everything
+//! else inside `history` is script (effects such as `set_variable`, `if`, dated blocks) and is *deferred* to the
+//! script VM.
 //!
 //! Duplicate state ids: the first evaluated definition is kept. Source: community wiki, "Modding", section "Loading
 //! files" (example with `123-ABC.txt` / `123-XYZ.txt`). Files are evaluated in ASCII file-name order.
@@ -46,6 +47,9 @@ pub struct StateHistory {
     /// `victory_points = { province points }`; points are fixed-point (fractions occur).
     pub victory_points: Vec<(ProvinceId, Fixed)>,
     pub buildings: StartBuildings,
+    /// `set_demilitarized_zone = yes` written directly in `history` (not inside a dated block or an `if`, which the
+    /// script VM runs).
+    pub demilitarized: bool,
     /// Dated history blocks (`1939.1.1 = { ... }`), applied by the script VM at their date. Only the dates are kept.
     pub dated: Vec<Date>,
 }
@@ -217,6 +221,12 @@ fn parse_history(block: &Block<'_>, ctx: &mut Ctx<'_, '_>) -> StateHistory {
     for e in f.take_all("buildings") {
         let Some(b) = ctx.block(e, "state.history.buildings") else { continue };
         parse_buildings(b, &mut h.buildings, ctx);
+    }
+    // An effect, but a plain one at the start date: the map draws demilitarised states from it.
+    for e in f.take_all("set_demilitarized_zone") {
+        if let Some(v) = ctx.bool(e, "state.history.set_demilitarized_zone") {
+            h.demilitarized = v;
+        }
     }
     for e in f.take_matching(|k| Date::parse(k).is_some()) {
         if let Some(date) = Date::parse(e.key.text) {

@@ -8,6 +8,9 @@
 //!   sea region, impassable.
 //! - Province and state borders fade out with the camera between `PROVINCE_BORDER_FADE_NEAR/FAR` and
 //!   `STATE_BORDER_FADE_NEAR/FAR` (`common/defines/00_graphics.lua`).
+//! - A border can carry a highlight colour (`border.shader`): added to the texture's colour, strongest in the middle
+//!   of the strip. Demilitarised states are outlined in `BORDER_COLOR_DEMILITARIZED_*` (oracle M1: red around
+//!   the Rhineland and Danzig, on land borders only).
 //!
 //! Ours (own design and guesses, recorded in `CANON.md`):
 //!
@@ -16,18 +19,23 @@
 //!   starts at, the middles of its pixel edges and the corner it ends at, smoothed [`SMOOTHING_PASSES`] times with
 //!   the ends kept in place, so that lines meet at their junctions. The original's lines are smooth (oracle M1); how
 //!   it smooths them is not known.
-//! - Which pairs get which line ([`LineKind::between`]): land against land by owner, state and province; sea against
-//!   sea by strategic region; coasts and lakes get none (none is seen on the oracle M1 screenshots).
+//! - Which pairs get which line ([`LineKind::between`], [`BorderRules`]): land against land by owner, state and
+//!   province; sea against sea by strategic region; coasts and lakes get none (none is seen on the oracle M1
+//!   screenshots). **Guesses**, not compared with the original: impassable borders (`adjacencies.csv` type
+//!   `impassable`, and the outline of states with `impassable = yes`) take the impassable texture; a demilitarised
+//!   state's land borders with other states take the highlight.
 //! - The window draws the lines with the GPU from a grid of segments ([`SegmentGrid`]) and the textures' profiles
 //!   across the line ([`BorderProfile`]), box-filtered over the screen pixel so that a line narrower than a pixel
 //!   stays continuous and faint, as the original's sea lines do with the camera far away.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use data::Database;
+use data::adjacencies::AdjacencyKind;
 use data::defines::Defines;
 use data::provinces::ProvinceId;
+use data::states::StateId;
 use data::strategic_regions::RegionId;
 use map::{NO_PROVINCE, ProvinceMap};
 use vfs::Vfs;
@@ -58,13 +66,28 @@ pub enum LineKind {
     Sea,
     /// Between land of different owners (an owner may be none).
     Country,
+    /// An impassable border (**guess**, see the module notes).
+    Impassable,
     /// Between two sea provinces of different strategic regions.
     SeaRegion,
+    /// A state border of a demilitarised state: the state line with the demilitarised highlight.
+    DemilitarizedState,
+    /// A country border of a demilitarised state: the country line with the demilitarised highlight.
+    DemilitarizedCountry,
 }
 
 impl LineKind {
-    pub const ALL: [LineKind; 5] =
-        [LineKind::Province, LineKind::State, LineKind::Sea, LineKind::Country, LineKind::SeaRegion];
+    /// Every kind, in drawing order. At most 8 (the GPU keeps the kind in 3 bits).
+    pub const ALL: [LineKind; 8] = [
+        LineKind::Province,
+        LineKind::State,
+        LineKind::Sea,
+        LineKind::Country,
+        LineKind::Impassable,
+        LineKind::SeaRegion,
+        LineKind::DemilitarizedState,
+        LineKind::DemilitarizedCountry,
+    ];
 
     /// Index in [`LineKind::ALL`] (also the number the GPU uses).
     pub fn index(self) -> u32 {
@@ -75,11 +98,17 @@ impl LineKind {
     pub fn texture_path(self) -> &'static str {
         match self {
             LineKind::Province => "map/terrain/border_province_0.dds",
-            LineKind::State => "map/terrain/border_state_0.dds",
+            LineKind::State | LineKind::DemilitarizedState => "map/terrain/border_state_0.dds",
             LineKind::Sea => "map/terrain/border_sea_0.dds",
-            LineKind::Country => "map/terrain/border_country_0.dds",
+            LineKind::Country | LineKind::DemilitarizedCountry => "map/terrain/border_country_0.dds",
+            LineKind::Impassable => "map/terrain/border_impassable_0.dds",
             LineKind::SeaRegion => "map/terrain/border_sea_region_0.dds",
         }
+    }
+
+    /// Whether the demilitarised highlight is laid over the texture.
+    pub fn demilitarized(self) -> bool {
+        matches!(self, LineKind::DemilitarizedState | LineKind::DemilitarizedCountry)
     }
 
     /// The line between two provinces with these classes and strategic regions, or `None` (same province, a coast,
@@ -126,28 +155,62 @@ impl Line {
     }
 }
 
-/// Strategic region of every province that has one.
-pub fn regions(db: &Database) -> BTreeMap<ProvinceId, RegionId> {
-    let mut out = BTreeMap::new();
-    for (id, region) in &db.strategic_regions.by_id {
-        for p in &region.provinces {
-            out.entry(*p).or_insert(*id);
+/// What the files say about borders besides owners and states.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BorderRules {
+    /// Strategic region of every province that has one.
+    pub regions: BTreeMap<ProvinceId, RegionId>,
+    /// States demilitarised at the start (`set_demilitarized_zone = yes` in their plain history).
+    pub demilitarized: BTreeSet<StateId>,
+    /// States with `impassable = yes`.
+    pub impassable_states: BTreeSet<StateId>,
+    /// Province pairs of `adjacencies.csv` lines of type `impassable`, smaller id first.
+    pub impassable_pairs: BTreeSet<(ProvinceId, ProvinceId)>,
+}
+
+impl BorderRules {
+    pub fn from_database(db: &Database) -> BorderRules {
+        let mut rules = BorderRules::default();
+        for (id, region) in &db.strategic_regions.by_id {
+            for p in &region.provinces {
+                rules.regions.entry(*p).or_insert(*id);
+            }
         }
+        for (id, state) in &db.states.by_id {
+            if state.history.demilitarized {
+                rules.demilitarized.insert(*id);
+            }
+            if state.impassable {
+                rules.impassable_states.insert(*id);
+            }
+        }
+        for adjacency in &db.adjacencies.list {
+            if adjacency.kind == AdjacencyKind::Impassable {
+                let (a, b) = (adjacency.from.min(adjacency.to), adjacency.from.max(adjacency.to));
+                rules.impassable_pairs.insert((a, b));
+            }
+        }
+        rules
     }
-    out
 }
 
 /// What decides the line between two pixels: dense per-province lookups (read only, never iterated).
 struct Classes {
     class: HashMap<u32, ProvinceClass>,
     region: HashMap<u32, RegionId>,
+    demilitarized: HashSet<StateId>,
+    impassable_states: HashSet<StateId>,
+    impassable_pairs: HashSet<(u32, u32)>,
 }
 
 impl Classes {
-    fn new(layout: &PoliticalLayout, regions: &BTreeMap<ProvinceId, RegionId>) -> Classes {
+    fn new(layout: &PoliticalLayout, rules: &BorderRules) -> Classes {
         Classes {
             class: layout.classes.iter().map(|(id, c)| (id.0, *c)).collect(),
-            region: regions.iter().map(|(id, r)| (id.0, *r)).collect(),
+            region: rules.regions.iter().map(|(id, r)| (id.0, *r)).collect(),
+            demilitarized: rules.demilitarized.iter().copied().collect(),
+            impassable_states: rules.impassable_states.iter().copied().collect(),
+            impassable_pairs: rules.impassable_pairs.iter().map(|(a, b)| (a.0, b.0)).collect(),
         }
     }
 
@@ -156,7 +219,23 @@ impl Classes {
             return None;
         }
         let (ca, cb) = (*self.class.get(&a)?, *self.class.get(&b)?);
-        LineKind::between(ca, cb, self.region.get(&a).copied(), self.region.get(&b).copied())
+        let base = LineKind::between(ca, cb, self.region.get(&a).copied(), self.region.get(&b).copied())?;
+        let (ProvinceClass::Land { state: sa, .. }, ProvinceClass::Land { state: sb, .. }) = (ca, cb) else {
+            return Some(base);
+        };
+        let impassable = |s: Option<StateId>| s.is_some_and(|s| self.impassable_states.contains(&s));
+        if self.impassable_pairs.contains(&(a.min(b), a.max(b))) || impassable(sa) != impassable(sb) {
+            return Some(LineKind::Impassable);
+        }
+        let demilitarized = |s: Option<StateId>| s.is_some_and(|s| self.demilitarized.contains(&s));
+        if sa != sb && (demilitarized(sa) || demilitarized(sb)) {
+            return Some(if base == LineKind::Country {
+                LineKind::DemilitarizedCountry
+            } else {
+                LineKind::DemilitarizedState
+            });
+        }
+        Some(base)
     }
 }
 
@@ -249,8 +328,8 @@ impl<'a> EdgeGraph<'a> {
 
 /// All border lines of the map, smoothed, in a deterministic order (chains starting at junctions, by corner, then
 /// loops, by edge).
-pub fn lines(map: &ProvinceMap, layout: &PoliticalLayout, regions: &BTreeMap<ProvinceId, RegionId>) -> Vec<Line> {
-    let classes = Classes::new(layout, regions);
+pub fn lines(map: &ProvinceMap, layout: &PoliticalLayout, rules: &BorderRules) -> Vec<Line> {
+    let classes = Classes::new(layout, rules);
     let graph = EdgeGraph::build(map, &classes);
     let (w, h) = (graph.w, graph.h);
     let mut visited = vec![false; w * (h + 1) + w * h];
@@ -424,15 +503,27 @@ pub struct BorderProfile {
 impl BorderProfile {
     /// The profile of a decoded texture (rows across the line, columns along it), resampled to [`PROFILE_SAMPLES`].
     pub fn from_image(image: &dds::Image) -> BorderProfile {
+        BorderProfile::highlighted(image, None)
+    }
+
+    /// The profile of a texture with a highlight colour (RGBA, 0..1) laid over every texel as the original does
+    /// ([`highlight_texel`]); `None` gives the plain profile.
+    pub fn highlighted(image: &dds::Image, highlight: Option<[f32; 4]>) -> BorderProfile {
         let (w, h) = (image.width.max(1) as usize, image.height as usize);
         let mut rows = Vec::with_capacity(h);
         for y in 0..h {
+            // Position across the strip of this row's centre, 0..1.
+            let across = (y as f64 + 0.5) / h as f64;
             let mut sum = [0f64; 4];
             for x in 0..w {
                 let p = image.pixels.get(y * w + x).copied().unwrap_or([0; 4]);
-                let a = f64::from(p[3]) / 255.0;
-                for c in 0..3 {
-                    sum[c] += f64::from(p[c]) / 255.0 * a;
+                let texel = p.map(|v| f64::from(v) / 255.0);
+                let [r, g, b, a] = match highlight {
+                    Some(colour) => highlight_texel(texel, colour.map(f64::from), across),
+                    None => texel,
+                };
+                for (c, v) in [r, g, b].into_iter().enumerate() {
+                    sum[c] += v * a;
                 }
                 sum[3] += a;
             }
@@ -461,6 +552,26 @@ impl BorderProfile {
     }
 }
 
+/// Highlight strength in the middle of the strip: `smoothstep(0, 1, PULSE_REACH − |across − 0.5|)` times the
+/// highlight's alpha (`gfx/FX/border.shader`, numbers read for facts only). The original also adds `0.15 × sin(2.5 ×
+/// time)`, a slow pulse; we draw the pulse at its mean (the sine at 0).
+pub const PULSE_REACH: f64 = 0.8;
+/// How much of the texel's alpha holds the highlight back from its colour (`border.shader`).
+pub const HIGHLIGHT_ALPHA_SHARE: f64 = 0.35;
+/// The highlight's own opacity is its strength less this (`border.shader`).
+pub const HIGHLIGHT_OPACITY_OFFSET: f64 = 0.2;
+
+/// A texel (RGBA, 0..1) of a border texture at position `across` (0..1) across the strip, with `highlight` (RGBA)
+/// laid over it: the highlight colour is added where its strength exceeds the texel's alpha share, and the texel
+/// becomes at least as opaque as the strength less the offset (all clamped to 0..1).
+pub fn highlight_texel(texel: [f64; 4], highlight: [f64; 4], across: f64) -> [f64; 4] {
+    let x = (PULSE_REACH - (across - 0.5).abs()).clamp(0.0, 1.0);
+    let strength = (x * x * (3.0 - 2.0 * x)) * highlight[3].clamp(0.0, 1.0);
+    let add = (strength - texel[3] * HIGHLIGHT_ALPHA_SHARE).clamp(0.0, 1.0);
+    let colour = |c: usize| (texel[c] + highlight[c] * add).clamp(0.0, 1.0);
+    [colour(0), colour(1), colour(2), texel[3].max(strength - HIGHLIGHT_OPACITY_OFFSET).clamp(0.0, 1.0)]
+}
+
 #[derive(Debug)]
 pub enum BorderError {
     Vfs(vfs::VfsError),
@@ -484,8 +595,8 @@ impl fmt::Display for BorderError {
 
 impl std::error::Error for BorderError {}
 
-/// The profiles of all line kinds, in the order of [`LineKind::ALL`].
-pub fn load_profiles(vfs: &Vfs) -> Result<Vec<BorderProfile>, BorderError> {
+/// The profiles of all line kinds, in the order of [`LineKind::ALL`], with the highlights of `style`.
+pub fn load_profiles(vfs: &Vfs, style: &BorderStyle) -> Result<Vec<BorderProfile>, BorderError> {
     LineKind::ALL
         .iter()
         .map(|kind| {
@@ -494,7 +605,8 @@ pub fn load_profiles(vfs: &Vfs) -> Result<Vec<BorderProfile>, BorderError> {
             let image = dds::Dds::parse(&bytes)
                 .and_then(|d| d.decode(0))
                 .map_err(|error| BorderError::Dds { path: path.to_string(), error })?;
-            Ok(BorderProfile::from_image(&image))
+            let highlight = kind.demilitarized().then_some(style.demilitarized);
+            Ok(BorderProfile::highlighted(&image, highlight))
         })
         .collect()
 }
@@ -508,6 +620,8 @@ pub struct BorderStyle {
     pub province_fade: (f32, f32),
     /// `STATE_BORDER_FADE_NEAR`, `_FAR`.
     pub state_fade: (f32, f32),
+    /// `BORDER_COLOR_DEMILITARIZED_R`, `_G`, `_B`, `_A`.
+    pub demilitarized: [f32; 4],
 }
 
 impl BorderStyle {
@@ -522,6 +636,12 @@ impl BorderStyle {
             width: number("BORDER_WIDTH")?,
             province_fade: (number("PROVINCE_BORDER_FADE_NEAR")?, number("PROVINCE_BORDER_FADE_FAR")?),
             state_fade: (number("STATE_BORDER_FADE_NEAR")?, number("STATE_BORDER_FADE_FAR")?),
+            demilitarized: [
+                number("BORDER_COLOR_DEMILITARIZED_R")?,
+                number("BORDER_COLOR_DEMILITARIZED_G")?,
+                number("BORDER_COLOR_DEMILITARIZED_B")?,
+                number("BORDER_COLOR_DEMILITARIZED_A")?,
+            ],
         })
     }
 
@@ -571,8 +691,27 @@ mod tests {
         assert_eq!(fade(f32::INFINITY, (200.0, 300.0)), 0.0);
         assert_eq!(fade(f32::NAN, (200.0, 300.0)), 0.0);
         assert_eq!(fade(299.0, (300.0, 300.0)), 1.0);
-        let style = BorderStyle { width: 1.5, province_fade: (200.0, 300.0), state_fade: (400.0, 500.0) };
+        let style = BorderStyle {
+            width: 1.5,
+            province_fade: (200.0, 300.0),
+            state_fade: (400.0, 500.0),
+            demilitarized: [1.0, 0.06, 0.0, 0.9],
+        };
         assert_eq!(style.opacities(450.0), (0.0, 0.5));
+    }
+
+    #[test]
+    fn highlight_over_a_texel() {
+        let red = [1.0, 0.0, 0.0, 1.0];
+        // Middle of the strip: strength smoothstep(0.8) = 0.896; a transparent texel turns red, opacity 0.696.
+        let [r, g, b, a] = highlight_texel([0.0, 0.0, 0.0, 0.0], red, 0.5);
+        assert!((r - 0.896).abs() < 1e-9 && g == 0.0 && b == 0.0, "{r}");
+        assert!((a - 0.696).abs() < 1e-9, "{a}");
+        // Edge of the strip: strength smoothstep(0.3) = 0.216; an opaque texel holds back 0.35 of it: no colour.
+        let edge = highlight_texel([0.1, 0.1, 0.1, 1.0], red, 0.0);
+        assert_eq!(edge, [0.1, 0.1, 0.1, 1.0]);
+        // No highlight alpha: nothing changes.
+        assert_eq!(highlight_texel([0.2, 0.3, 0.4, 0.5], [1.0, 1.0, 1.0, 0.0], 0.5), [0.2, 0.3, 0.4, 0.5]);
     }
 
     #[test]
