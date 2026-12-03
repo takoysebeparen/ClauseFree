@@ -9,8 +9,8 @@
 //! - Province and state borders fade out with the camera between `PROVINCE_BORDER_FADE_NEAR/FAR` and
 //!   `STATE_BORDER_FADE_NEAR/FAR` (`common/defines/00_graphics.lua`).
 //! - A border can carry a highlight colour (`border.shader`): added to the texture's colour, strongest in the middle
-//!   of the strip. Demilitarised states are outlined in `BORDER_COLOR_DEMILITARIZED_*` (oracle M1: red around
-//!   the Rhineland and Danzig, on land borders only).
+//!   of the strip, pulsing with `sin(2.5 × time)`. Demilitarised states are outlined in
+//!   `BORDER_COLOR_DEMILITARIZED_*` (oracle M1: red around the Rhineland and Danzig, on land borders only).
 //!
 //! Ours (own design and guesses, recorded in `CANON.md`):
 //!
@@ -503,12 +503,17 @@ pub struct BorderProfile {
 impl BorderProfile {
     /// The profile of a decoded texture (rows across the line, columns along it), resampled to [`PROFILE_SAMPLES`].
     pub fn from_image(image: &dds::Image) -> BorderProfile {
-        BorderProfile::highlighted(image, None)
+        BorderProfile::highlighted(image, None, 0.0)
     }
 
     /// The profile of a texture with a highlight colour (RGBA, 0..1) laid over every texel as the original does
-    /// ([`highlight_texel`]); `None` gives the plain profile.
-    pub fn highlighted(image: &dds::Image, highlight: Option<[f32; 4]>) -> BorderProfile {
+    /// ([`highlight_texel`]) at pulse `pulse` (the sine, −1..1); `None` gives the plain profile.
+    ///
+    /// A highlighted profile is in **linear light**: the texels are decoded from sRGB before the highlight is added,
+    /// and the window lays it over the map in linear light (oracle M3, `docs/CANON.md`, "Border lines": blended
+    /// this way the original's demilitarised red is matched within a few levels, blended as stored values it is far
+    /// too dark). A plain profile keeps the stored values.
+    pub fn highlighted(image: &dds::Image, highlight: Option<[f32; 4]>, pulse: f64) -> BorderProfile {
         let (w, h) = (image.width.max(1) as usize, image.height as usize);
         let mut rows = Vec::with_capacity(h);
         for y in 0..h {
@@ -519,7 +524,11 @@ impl BorderProfile {
                 let p = image.pixels.get(y * w + x).copied().unwrap_or([0; 4]);
                 let texel = p.map(|v| f64::from(v) / 255.0);
                 let [r, g, b, a] = match highlight {
-                    Some(colour) => highlight_texel(texel, colour.map(f64::from), across),
+                    Some(colour) => {
+                        let [tr, tg, tb, ta] = texel;
+                        let linear = [srgb_to_linear(tr), srgb_to_linear(tg), srgb_to_linear(tb), ta];
+                        highlight_texel(linear, colour.map(f64::from), across, pulse)
+                    }
                     None => texel,
                 };
                 for (c, v) in [r, g, b].into_iter().enumerate() {
@@ -552,20 +561,50 @@ impl BorderProfile {
     }
 }
 
-/// Highlight strength in the middle of the strip: `smoothstep(0, 1, PULSE_REACH − |across − 0.5|)` times the
-/// highlight's alpha (`gfx/FX/border.shader`, numbers read for facts only). The original also adds `0.15 × sin(2.5 ×
-/// time)`, a slow pulse; we draw the pulse at its mean (the sine at 0).
+/// Highlight strength: `smoothstep(0, 1, PULSE_REACH − |across − 0.5| + PULSE_AMPLITUDE × sin(PULSE_RATE × time))`
+/// times the highlight's alpha (`gfx/FX/border.shader`, numbers read for facts only).
 pub const PULSE_REACH: f64 = 0.8;
+/// How far the pulse moves the highlight's reach (`border.shader`).
+pub const PULSE_AMPLITUDE: f64 = 0.15;
+/// The pulse's rate in radians per second (`border.shader` gives 2.5 per unit of its time; oracle M3 timed the
+/// original's pulse at 2.50 per second, a period of 2.51 s).
+pub const PULSE_RATE: f64 = 2.5;
+/// Values of the pulse's sine, evenly spaced from −1 to 1, at which the highlighted profiles are prepared for the GPU
+/// ([`load_pulse_profiles`]); the window blends the two nearest. Our choice: fine enough that the blend is not seen.
+pub const PULSE_STEPS: usize = 17;
+
+/// The sRGB decoding curve (stored value 0..1 to linear light 0..1).
+pub fn srgb_to_linear(v: f64) -> f64 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+
+/// The pulse's sine at `seconds` (the shader's time is in seconds: oracle M3 measured 2.50 rad/s).
+pub fn pulse_sine(seconds: f64) -> f64 {
+    if seconds.is_finite() { (PULSE_RATE * seconds).sin() } else { 0.0 }
+}
+
+/// The pulse's sine at step `step` of [`PULSE_STEPS`].
+pub fn pulse_step_sine(step: usize) -> f64 {
+    -1.0 + 2.0 * step.min(PULSE_STEPS - 1) as f64 / (PULSE_STEPS - 1) as f64
+}
+
+/// Where the sine `sine` falls among the [`PULSE_STEPS`] steps: 0 at −1, `PULSE_STEPS − 1` at 1.
+pub fn pulse_step_position(sine: f64) -> f64 {
+    let s = if sine.is_finite() { sine.clamp(-1.0, 1.0) } else { 0.0 };
+    (s + 1.0) * 0.5 * (PULSE_STEPS - 1) as f64
+}
 /// How much of the texel's alpha holds the highlight back from its colour (`border.shader`).
 pub const HIGHLIGHT_ALPHA_SHARE: f64 = 0.35;
 /// The highlight's own opacity is its strength less this (`border.shader`).
 pub const HIGHLIGHT_OPACITY_OFFSET: f64 = 0.2;
 
 /// A texel (RGBA, 0..1) of a border texture at position `across` (0..1) across the strip, with `highlight` (RGBA)
-/// laid over it: the highlight colour is added where its strength exceeds the texel's alpha share, and the texel
-/// becomes at least as opaque as the strength less the offset (all clamped to 0..1).
-pub fn highlight_texel(texel: [f64; 4], highlight: [f64; 4], across: f64) -> [f64; 4] {
-    let x = (PULSE_REACH - (across - 0.5).abs()).clamp(0.0, 1.0);
+/// laid over it at pulse `pulse` (the sine, −1..1): the highlight colour is added where its strength exceeds the
+/// texel's alpha share, and the texel becomes at least as opaque as the strength less the offset (all clamped to
+/// 0..1).
+pub fn highlight_texel(texel: [f64; 4], highlight: [f64; 4], across: f64, pulse: f64) -> [f64; 4] {
+    let x = (PULSE_REACH - (across - 0.5).abs() + PULSE_AMPLITUDE * pulse.clamp(-1.0, 1.0)).clamp(0.0, 1.0);
     let strength = (x * x * (3.0 - 2.0 * x)) * highlight[3].clamp(0.0, 1.0);
     let add = (strength - texel[3] * HIGHLIGHT_ALPHA_SHARE).clamp(0.0, 1.0);
     let colour = |c: usize| (texel[c] + highlight[c] * add).clamp(0.0, 1.0);
@@ -595,20 +634,40 @@ impl fmt::Display for BorderError {
 
 impl std::error::Error for BorderError {}
 
-/// The profiles of all line kinds, in the order of [`LineKind::ALL`], with the highlights of `style`.
+/// The texture drawn across lines of `kind`, detail level 0.
+fn load_texture(vfs: &Vfs, kind: LineKind) -> Result<dds::Image, BorderError> {
+    let path = kind.texture_path();
+    let bytes = vfs.read(path).map_err(BorderError::Vfs)?;
+    dds::Dds::parse(&bytes)
+        .and_then(|d| d.decode(0))
+        .map_err(|error| BorderError::Dds { path: path.to_string(), error })
+}
+
+/// The profiles of all line kinds, in the order of [`LineKind::ALL`], with the highlights of `style` at the pulse's
+/// mean (the sine at 0).
 pub fn load_profiles(vfs: &Vfs, style: &BorderStyle) -> Result<Vec<BorderProfile>, BorderError> {
     LineKind::ALL
         .iter()
-        .map(|kind| {
-            let path = kind.texture_path();
-            let bytes = vfs.read(path).map_err(BorderError::Vfs)?;
-            let image = dds::Dds::parse(&bytes)
-                .and_then(|d| d.decode(0))
-                .map_err(|error| BorderError::Dds { path: path.to_string(), error })?;
+        .map(|&kind| {
+            let image = load_texture(vfs, kind)?;
             let highlight = kind.demilitarized().then_some(style.demilitarized);
-            Ok(BorderProfile::highlighted(&image, highlight))
+            Ok(BorderProfile::highlighted(&image, highlight, 0.0))
         })
         .collect()
+}
+
+/// The profiles of the highlighted line kinds (those of [`LineKind::ALL`] with [`LineKind::demilitarized`], in that
+/// order) at every pulse step: [`PULSE_STEPS`] profiles per kind, from the sine at −1 to 1 ([`pulse_step_sine`]).
+pub fn load_pulse_profiles(vfs: &Vfs, style: &BorderStyle) -> Result<Vec<BorderProfile>, BorderError> {
+    let mut out = Vec::new();
+    for kind in LineKind::ALL.into_iter().filter(|k| k.demilitarized()) {
+        let image = load_texture(vfs, kind)?;
+        out.extend(
+            (0..PULSE_STEPS)
+                .map(|step| BorderProfile::highlighted(&image, Some(style.demilitarized), pulse_step_sine(step))),
+        );
+    }
+    Ok(out)
 }
 
 /// Width of the lines and the camera heights at which province and state lines fade out.
@@ -704,14 +763,45 @@ mod tests {
     fn highlight_over_a_texel() {
         let red = [1.0, 0.0, 0.0, 1.0];
         // Middle of the strip: strength smoothstep(0.8) = 0.896; a transparent texel turns red, opacity 0.696.
-        let [r, g, b, a] = highlight_texel([0.0, 0.0, 0.0, 0.0], red, 0.5);
+        let [r, g, b, a] = highlight_texel([0.0, 0.0, 0.0, 0.0], red, 0.5, 0.0);
         assert!((r - 0.896).abs() < 1e-9 && g == 0.0 && b == 0.0, "{r}");
         assert!((a - 0.696).abs() < 1e-9, "{a}");
         // Edge of the strip: strength smoothstep(0.3) = 0.216; an opaque texel holds back 0.35 of it: no colour.
-        let edge = highlight_texel([0.1, 0.1, 0.1, 1.0], red, 0.0);
+        let edge = highlight_texel([0.1, 0.1, 0.1, 1.0], red, 0.0, 0.0);
         assert_eq!(edge, [0.1, 0.1, 0.1, 1.0]);
         // No highlight alpha: nothing changes.
-        assert_eq!(highlight_texel([0.2, 0.3, 0.4, 0.5], [1.0, 1.0, 1.0, 0.0], 0.5), [0.2, 0.3, 0.4, 0.5]);
+        assert_eq!(highlight_texel([0.2, 0.3, 0.4, 0.5], [1.0, 1.0, 1.0, 0.0], 0.5, 0.0), [0.2, 0.3, 0.4, 0.5]);
+        // The pulse at its top: smoothstep(0.95) = 0.99275; at its bottom smoothstep(0.65) = 0.71825.
+        let [top, ..] = highlight_texel([0.0; 4], red, 0.5, 1.0);
+        let [bottom, ..] = highlight_texel([0.0; 4], red, 0.5, -1.0);
+        assert!((top - 0.99275).abs() < 1e-9 && (bottom - 0.71825).abs() < 1e-9, "{top} {bottom}");
+        // The sine is clamped: beyond ±1 nothing grows.
+        assert_eq!(highlight_texel([0.0; 4], red, 0.5, 3.0), highlight_texel([0.0; 4], red, 0.5, 1.0));
+    }
+
+    #[test]
+    fn srgb_curve() {
+        assert_eq!(srgb_to_linear(0.0), 0.0);
+        assert!((srgb_to_linear(1.0) - 1.0).abs() < 1e-12);
+        assert!((srgb_to_linear(0.5) - 0.214_041).abs() < 1e-6);
+        assert_eq!(srgb_to_linear(0.04), 0.04 / 12.92);
+        assert_eq!(srgb_to_linear(2.0), srgb_to_linear(1.0), "clamped");
+    }
+
+    #[test]
+    fn pulse_clock_and_steps() {
+        assert_eq!(pulse_sine(0.0), 0.0);
+        assert!((pulse_sine(std::f64::consts::PI / 5.0) - 1.0).abs() < 1e-12, "a quarter period at 2.5 rad/s");
+        assert_eq!(pulse_sine(f64::NAN), 0.0);
+        assert_eq!(pulse_step_sine(0), -1.0);
+        assert_eq!(pulse_step_sine(PULSE_STEPS - 1), 1.0);
+        assert_eq!(pulse_step_sine(PULSE_STEPS / 2), 0.0);
+        assert_eq!(pulse_step_position(-1.0), 0.0);
+        assert_eq!(pulse_step_position(0.0), (PULSE_STEPS / 2) as f64);
+        assert_eq!(pulse_step_position(5.0), (PULSE_STEPS - 1) as f64);
+        for step in 0..PULSE_STEPS {
+            assert!((pulse_step_position(pulse_step_sine(step)) - step as f64).abs() < 1e-12);
+        }
     }
 
     #[test]

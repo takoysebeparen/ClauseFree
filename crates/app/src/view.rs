@@ -56,10 +56,14 @@ pub struct Options {
     pub focus: Option<u32>,
     /// Map pixels per screen pixel (1 = one to one, 0.25 = four times magnified). Default: the whole map fits.
     pub scale: Option<f32>,
+    /// Seconds on the clock of the animated map effects (the demilitarised pulse), held still. Default: the clock
+    /// runs, except for `--screenshot`, which holds it at 0 so that shots are repeatable.
+    pub time: Option<f64>,
 }
 
 pub const USAGE: &str = "usage: clausefree [--mode overlay|terrain|political] [--export map.png] \
-[--screenshot shot.png] [--window 1600x900] [--focus <province id>] [--scale <map pixels per screen pixel>]\n\
+[--screenshot shot.png] [--window 1600x900] [--focus <province id>] [--scale <map pixels per screen pixel>] \
+[--time <seconds>]\n\
 In the window, M switches between the views: overlay (country colours over the terrain), terrain, political.\n\
 The game directory is taken from the HOI4_DIR environment variable.";
 
@@ -98,6 +102,14 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, Str
                     return Err(format!("--scale {v}: must be a positive number"));
                 }
                 o.scale = Some(s);
+            }
+            "--time" => {
+                let v = value()?;
+                let t: f64 = v.parse().map_err(|_| format!("--time {v}: expected a number of seconds"))?;
+                if !t.is_finite() {
+                    return Err(format!("--time {v}: must be a finite number"));
+                }
+                o.time = Some(t);
             }
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
@@ -194,8 +206,10 @@ mod tests {
 
     #[test]
     fn parses_all_options() {
-        let o = parse_args(args("--export a.png --screenshot b.png --window 800x600 --focus 42 --scale 0.5"))
-            .expect("valid");
+        let o =
+            parse_args(args("--export a.png --screenshot b.png --window 800x600 --focus 42 --scale 0.5 --time 1.25"))
+                .expect("valid");
+        assert_eq!(o.time, Some(1.25));
         assert_eq!(o.export, Some(PathBuf::from("a.png")));
         assert_eq!(o.screenshot, Some(PathBuf::from("b.png")));
         assert_eq!((o.window, o.focus, o.scale), (Some((800, 600)), Some(42), Some(0.5)));
@@ -217,6 +231,8 @@ mod tests {
             "--focus x",
             "--scale -1",
             "--scale nan",
+            "--time inf",
+            "--time soon",
             "--export",
             "--what",
         ] {

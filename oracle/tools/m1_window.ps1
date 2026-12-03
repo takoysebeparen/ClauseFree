@@ -7,6 +7,7 @@
 #   shot <file.png>           save the client area as PNG (copied from the screen: windows on top show up)
 #   wshot <file.png>          save the client area as PNG from the window itself (PrintWindow), even when covered
 #   click <x> <y>             left click
+#   rclick <x> <y>            right click (on open sea it clears the province selection; on land it opens diplomacy)
 #   move <x> <y>              move the mouse there
 #   wheel <steps> [<x> <y>]   mouse wheel steps (positive = towards the screen / zoom in), one notch at a time
 #   hold <scan> <ms>          hold a key (scan code, e.g. 0x1E = A, 0x20 = D) for <ms> milliseconds
@@ -144,6 +145,7 @@ public static class CfWin {
     }
     public static void MoveTo(IntPtr h, int x, int y) { int[] c = Client(h); SetCursorPos(c[0] + x, c[1] + y); }
     public static bool LeftClick() { return Mouse(0x2, 0) && Mouse(0x4, 0); }
+    public static bool RightClick() { return Mouse(0x8, 0) && Mouse(0x10, 0); }
     public static bool WheelNotch(bool towards) { return Mouse(0x800, unchecked((uint)(towards ? 120 : -120))); }
 }
 "@
@@ -201,6 +203,12 @@ switch ($Action) {
         [CfWin]::MoveTo($h, (Get-Int $Rest[0]), (Get-Int $Rest[1]))
         Start-Sleep -Milliseconds 150
         if (-not [CfWin]::LeftClick()) { Write-Error "click was not accepted"; exit 5 }
+    }
+    "rclick" {
+        Assert-Front $h
+        [CfWin]::MoveTo($h, (Get-Int $Rest[0]), (Get-Int $Rest[1]))
+        Start-Sleep -Milliseconds 150
+        if (-not [CfWin]::RightClick()) { Write-Error "right click was not accepted"; exit 5 }
     }
     "wheel" {
         Assert-Front $h

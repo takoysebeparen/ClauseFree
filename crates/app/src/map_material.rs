@@ -10,7 +10,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::Material2d;
 use map::Raster;
-use render::borders::{BorderProfile, BorderStyle, LineKind, SegmentGrid};
+use render::borders::{BorderProfile, BorderStyle, LineKind, PULSE_STEPS, SegmentGrid};
 use render::straits::StraitStyle;
 use render::terrain;
 
@@ -71,6 +71,13 @@ impl MapParams {
     pub fn set_line_opacity(&mut self, province: f32, state: f32) {
         self.lines.x = province;
         self.lines.y = state;
+    }
+
+    /// The demilitarised pulse at `seconds` on the effects' clock, as a position among the pulse steps of
+    /// [`profile_texture`] (`render::borders::pulse_step_position`).
+    pub fn set_pulse(&mut self, seconds: f64) {
+        let sine = render::borders::pulse_sine(seconds);
+        self.lines.w = render::borders::pulse_step_position(sine) as f32;
     }
 
     pub fn set_mode(&mut self, mode: MapMode) {
@@ -259,18 +266,24 @@ pub fn strait_buffer(data: &[[f32; 4]]) -> ShaderBuffer {
 }
 
 /// The running sums of the border profiles (`BorderProfile::cumulative`), one row per line kind in the order of
-/// `LineKind::ALL`, as 32-bit floats read with `textureLoad`. Missing profiles are rows of zeros (no line).
-pub fn profile_texture(profiles: &[BorderProfile]) -> Image {
+/// `LineKind::ALL`, then, when `pulse` holds them all (`render::borders::load_pulse_profiles`), [`PULSE_STEPS`] rows
+/// per highlighted kind; as 32-bit floats read with `textureLoad`. Missing profiles are rows of zeros (no line);
+/// pulse rows of the wrong count are left out (the window then draws the highlight at the pulse's mean).
+pub fn profile_texture(profiles: &[BorderProfile], pulse: &[BorderProfile]) -> Image {
     let width = render::borders::PROFILE_SAMPLES + 1;
-    let mut bytes = Vec::with_capacity(width * LineKind::ALL.len() * 16);
-    for row in 0..LineKind::ALL.len() {
-        let sums = profiles.get(row).map(BorderProfile::cumulative).unwrap_or_default();
+    let highlighted = LineKind::ALL.iter().filter(|k| k.demilitarized()).count();
+    let pulse = if pulse.len() == highlighted * PULSE_STEPS { pulse } else { &[] };
+    let rows = LineKind::ALL.len() + pulse.len();
+    let mut bytes = Vec::with_capacity(width * rows * 16);
+    for row in 0..rows {
+        let profile = if row < LineKind::ALL.len() { profiles.get(row) } else { pulse.get(row - LineKind::ALL.len()) };
+        let sums = profile.map(BorderProfile::cumulative).unwrap_or_default();
         for i in 0..width {
             let value = sums.get(i).copied().unwrap_or([0.0; 4]);
             bytes.extend(value.iter().flat_map(|v| v.to_le_bytes()));
         }
     }
-    let size = (u32::try_from(width).unwrap_or(1), LineKind::ALL.len() as u32);
+    let size = (u32::try_from(width).unwrap_or(1), u32::try_from(rows).unwrap_or(1));
     texture(size, vec![bytes], TextureFormat::Rgba32Float, None)
 }
 
@@ -337,9 +350,18 @@ mod tests {
         assert_eq!(entries.buffer_size(), 4);
 
         let profile = BorderProfile { samples: vec![[0.0, 0.0, 0.0, 1.0]; render::borders::PROFILE_SAMPLES] };
-        let image = profile_texture(&[profile]);
+        let image = profile_texture(std::slice::from_ref(&profile), &[]);
         assert_eq!(image.texture_descriptor.size.width, 257);
         assert_eq!(image.texture_descriptor.size.height, 8, "one row per line kind");
+        let with_pulse = profile_texture(&[], &vec![profile.clone(); 2 * PULSE_STEPS]);
+        assert_eq!(with_pulse.texture_descriptor.size.height, 8 + 2 * PULSE_STEPS as u32, "pulse steps follow");
+        let wrong = profile_texture(&[], &[profile]);
+        assert_eq!(wrong.texture_descriptor.size.height, 8, "an incomplete set of pulse steps is left out");
+        // The pulse position: the sine's 0 is the middle step.
+        p.set_pulse(0.0);
+        assert_eq!(p.lines.w, (PULSE_STEPS / 2) as f32);
+        p.set_pulse(std::f64::consts::PI / 5.0);
+        assert!((p.lines.w - (PULSE_STEPS - 1) as f32).abs() < 1e-5, "the top of the pulse");
         let data = image.data.as_ref().map(Vec::len);
         assert_eq!(data, Some(257 * 8 * 16));
         // Last entry of the first row: alpha summed to 1.

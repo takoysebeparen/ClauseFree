@@ -228,6 +228,19 @@ fn real_border_lines() {
         );
         assert!(total[3] > 0.05 && total[3] < 1.0);
     }
+    // The pulse steps of the two highlighted kinds; their middle step is the mean drawn without the pulse, and the
+    // line is more opaque at the pulse's top than at its bottom.
+    let pulse = borders::load_pulse_profiles(&vfs, &style).expect("border textures");
+    let highlighted: Vec<_> = LineKind::ALL.iter().zip(&profiles).filter(|(k, _)| k.demilitarized()).collect();
+    assert_eq!(pulse.len(), highlighted.len() * borders::PULSE_STEPS);
+    for (i, (kind, mean)) in highlighted.iter().enumerate() {
+        let steps = &pulse[i * borders::PULSE_STEPS..(i + 1) * borders::PULSE_STEPS];
+        assert_eq!(&steps[borders::PULSE_STEPS / 2], *mean, "{kind:?}");
+        let alpha = |p: &borders::BorderProfile| p.cumulative()[borders::PROFILE_SAMPLES][3];
+        let (bottom, top) = (alpha(&steps[0]), alpha(&steps[borders::PULSE_STEPS - 1]));
+        println!("{kind:?}: mean alpha {bottom:.3} at the pulse's bottom, {top:.3} at its top");
+        assert!(top > bottom, "{kind:?}");
+    }
 
     let rules = BorderRules::from_database(&db);
     println!(

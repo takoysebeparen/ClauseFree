@@ -50,6 +50,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 | M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **done 2026-12-02**: 8 shots in `target/m6/original/`; the map wraps; terrain map mode keeps the political colours (see below) |
 | M2 | Milestone M6: borders close up: demilitarised (pulse), Danish straits, impassable borders | **done 2026-12-03**: 19 shots in `target/m6/original2/` (see below) |
+| M3 | Milestone M6: is the original's lighter red the bloom pass? Pulse timing | **done 2026-12-03**: 10 shots in `target/m6/original3/` (see below) |
 | P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); **P1b run 2026-12-01**: 1936 to February 1944 (power cut), report in `docs/PROFILING.md`; 1944–1946 not measured |
 
 ### O2: `combat_analyzer` output
@@ -484,6 +485,24 @@ Pitfalls found on the way:
 - `m1_window.ps1` types console commands by character and opens the console by scan code, so the keyboard layout
   (Russian at the time) does not matter.
 - `corner_scrolling` was set to `no` for the run and restored from a copy afterwards, as in M1.
+
+### M3: demilitarised red without bloom (milestone M6)
+
+Purpose: the original's demilitarised red is far lighter than the shader's formula gives when blended as stored
+values; its bloom pass (on in the M1/M2 settings) was the first suspect. Also: the unit of the shader's time.
+
+**Done 2026-12-03** (same game, settings and start as M2, except `draw_bloom=no`; `settings.txt` copied before and
+restored after, the game closed with the process). Run by an assistant with `m1_window.ps1` alone (new `rclick`
+action for the right click on sea), the maintainer away.
+
+- Camera as M2's `rhine_n28`: `nopausetext`, `debug_nogui`, wheel 60 out, 14 in at the centre, pointer parked
+  below the window, `goto_province 563`, 8 s, right click on open sea (300, 400), 14 more steps at the centre.
+- Ten `wshot` calls back to back (`nobloom_rhine_x8_t0..9.png`, the start time of each call logged): 0.667 s
+  apart.
+- Results (`docs/CANON.md`, "Border lines"): the red is as light as with bloom, so bloom is not the cause; the
+  number of red pixels per shot fits `sin(2.5 × t)` with t in seconds (best rate 2.50 rad/s, 1 % of the
+  variance left); the middle of one state line, frame by frame, fits the shader's formula blended in linear light.
+- Pitfall: the shots' times are those of the calls, not of the captures; only the spacing was used.
 
 ### P1: where the original spends its time (milestone M4.5)
 

@@ -1123,7 +1123,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 
 ### Border lines
 - Status: facts from data files and a shipped shader file (read for facts only); several guesses, one calibrated
-  against the oracle M1 screenshots. Compared by eye at four zoom levels (2026-12-03), not by numbers.
+  against the oracle M1 screenshots. Compared by eye at four zoom levels (2026-12-03), not by numbers. The
+  demilitarised highlight (pulse and blending) measured by oracle M3 (2026-12-03).
 - Behaviour (facts):
   - Borders are strips of `NGraphics.BORDER_WIDTH = 1.5` world units (= map pixels) drawn over the map and blended by
     the texture's alpha (`gfx/FX/border.shader`: `src_alpha` / `inv_src_alpha`; the texture is read with the strip's
@@ -1141,7 +1142,14 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - Highlight (`border.shader`, numbers only): strength = `smoothstep(0, 1, 0.8 − |across − 0.5| + 0.15 ×
     sin(2.5 × time))` × the highlight's alpha (`across` 0..1 over the strip); the highlight colour × (strength −
     0.35 × texel alpha, clamped) is added to the texel's colour, and the alpha becomes at least strength − 0.2.
-    `BORDER_COLOR_DEMILITARIZED_R/G/B/A = 1.0, 0.06, 0.0, 0.9` (`NGraphics`).
+    `BORDER_COLOR_DEMILITARIZED_R/G/B/A = 1.0, 0.06, 0.0, 0.9` (`NGraphics`). The shader's time is in seconds:
+    oracle M3 timed the pulse at 2.50 rad/s (best fit over ten shots 0.667 s apart; period 2.51 s).
+  - Post-processing (`gfx/FX/downsample.shader`, `bloom.shader`, `restorescene.shader`, numbers only): a bloom
+    pass adds a blurred bright-pass of the picture (`max(0, brightest channel − BRIGHT_THRESHOLD)`, then
+    `x / (0.5 + x)`, plus the alpha channel as emissive); `BLOOM_WIDTH = 1.5`, `BLOOM_SCALE = 0.9`,
+    `BRIGHT_THRESHOLD = 0.4` (`00_graphics.lua`); the blur weights are set by the engine, not in the files. The
+    oracle settings have `draw_bloom=yes`, `draw_postfx=no`. Bloom is **not** what makes the red lighter (M3,
+    below); ours has no bloom.
   - Demilitarised states at the start: `set_demilitarized_zone = yes` in the state's history (1.20: Rhineland 42,
     Moselland 51, Danzig 85, Samoa 726, Baden 978 written plainly; Bursa 340 inside `if = { limit = { has_dlc =
     ... } }`, not read). Impassable: `adjacencies.csv` lines of type `impassable` (93 on 1.20) and states with
@@ -1157,7 +1165,13 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   apart: the reddest pixel on one spot of the line goes from (168, 62, 51) to (230, 69, 47) and back, and the
   number of clearly red pixels in a fixed area from 54 to 1289, so the band changes width as well as brightness.
   Red lines are also drawn between two adjacent demilitarised states (Rhineland | Moselland | Baden, at 28 and
-  32 wheel steps). Impassable borders (Himalaya, Sahara, at 21 and 28 steps): a thin brown line with a cross
+  32 wheel steps). Oracle M3 (2026-12-03, `target/m6/original3/`): the same view as `rhine_n28` with
+  `draw_bloom=no`, ten shots 0.667 s apart: the red is as light as with bloom (reddest pixels up to (235, 93, 84));
+  at one point of the Rhineland | Westphalia state line the middle of the line goes from (121, 45, 47) at the
+  pulse's bottom to (204, 62, 51) at its top, over ground of about (22, 42, 45). The shader's formula with the
+  state texture predicts these within a few levels if the strip is blended in **linear light** (texels decoded from
+  sRGB, blended, encoded again: mean error +3 in red, +4 in green, at most 15 at the pulse's top), and 50 to 70
+  too dark if blended as stored values. Impassable borders (Himalaya, Sahara, at 21 and 28 steps): a thin brown line with a cross
   tick pattern, on the impassable adjacency pairs (Himalaya) and on the outline of impassable states (Algeria,
   Libya); between two impassable states (Algeria | Libya) the ordinary dark country line is drawn.
   The straight north-south line the original shows in the sea at the east-west seam is a border: sea and
@@ -1169,9 +1183,12 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     impassable states (against land that is not impassable) take the impassable texture instead of their
     province, state or country line; the brown pattern along it is averaged away (profile, below).
   - Demilitarised: land borders between a demilitarised state and any other state take the state or country line
-    with the highlight above, without the pulse (the sine at 0); they do not fade with the camera (the shots show
-    them at `europe_x2`, where state lines are gone). Two adjacent demilitarised states get the line between them
-    too (confirmed by oracle M2).
+    with the highlight above, pulsing with the shader's sine at 2.5 rad/s (seconds since the window opened; held
+    at 0 for `--screenshot`, or at `--time`); the profiles are prepared for 17 values of the sine and the two
+    nearest blended. These strips are composited in linear light (**measured**, oracle M3: textures decoded with
+    the sRGB curve, the highlight colour added as it is). They do not fade with the camera (the shots show them at
+    `europe_x2`, where state lines are gone). Two adjacent demilitarised states get the line between them too
+    (confirmed by oracle M2).
   - Geometry (**ours**): chains of pixel edges between one pair of provinces, from junction to junction, through
     the middles of the edges, smoothed 3 times with fixed ends. How the original builds and smooths its strips is
     not known; its lines are smooth.
@@ -1192,8 +1209,16 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   230, so ours (the pulse's mean, not animated) is darker than even its darkest phase. Not explained;
   candidates: the original's distance fog (its whole map is paler than ours), a blending step not known. Not
   tuned by hand. Impassable lines (`target/m6/borders3/pair_*.png`): ours are wider and darker, without the tick
-  pattern. Strait crossings are not drawn.
-- Test: `render::borders` unit tests (incl. the highlight), `crates/render/tests/borders.rs` (synthetic maps with
+  pattern. Strait crossings are not drawn (drawn since; see "Strait crossings").
+  After oracle M3 (`target/m6/pulse/`): our red at `--focus 563 --scale 0.125` goes from (133, 72, 52) to
+  (189, 69, 39) over the pulse (before: (90, 51, 39) to (149, 36, 22)), as the measured blending predicts over our
+  lighter ground; our red band is still wider and softer than the original's (same as the black lines' width
+  difference above, cause not known). **Open:** whether the original blends *all* border strips (and the strait
+  quads) in linear light. If it does, our black lines are too dark; they could not be measured cleanly (2 to 3
+  screen pixels wide at 28 steps, much narrower than our model of their textures), so they are left as stored-value
+  blends (**guess**).
+- Test: `render::borders` unit tests (incl. the highlight, the pulse clock and steps, the sRGB curve),
+  `crates/render/tests/borders.rs` (pulse profiles on the real textures; synthetic maps with
   impassable and demilitarised states; real map with `HOI4_DIR`: 35 786 lines, 823 539 segments on 1.20, of them
   437 impassable and 66 demilitarised lines), `data` loader test, `app::view` and `map_material` tests, oracles M1
   and M2 by eye and by pixel values.
@@ -1213,7 +1238,9 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   two coasts, always an even number (2 or 4); at `europe_x8` a dash is 4 × 3 screen pixels with 1-pixel gaps; at 32
   wheel steps 20 × 17 with 5-pixel gaps (about 5 times larger). None over the Kiel canal. The dashes measure
   about (155, 97, 125) over water (155, 160, 188): far lighter and pinker than the texture blended by its alpha
-  would give (about (69, 43, 51)); not explained (see the demilitarised red in "Border lines": same kind of gap).
+  would give (about (69, 43, 51)); not explained. Bloom is ruled out by oracle M3; linear-light blending (which
+  explains the demilitarised red, "Border lines") was not tested here: at `europe_x8` the dashes are smaller than a
+  screen pixel and the `straits_max` shots are under rain and snow.
 - Ours (`render::straits`, drawn by `app/src/map.wgsl`, own code; guesses):
   - Ends: the given points (rows flipped, pixel centres), else the closest pair of coast pixels (next to water) of
     the two provinces; across the east-west seam when that is shorter. All 148 non-canal crossings of 1.20 are

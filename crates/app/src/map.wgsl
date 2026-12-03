@@ -21,7 +21,8 @@ struct MapParams {
     view: vec4<f32>,
     // border line width (map pixels), segment grid cell size (map pixels), grid columns, grid rows
     borders: vec4<f32>,
-    // province line opacity, state line opacity, lines on (1) or off (0), unused
+    // province line opacity, state line opacity, lines on (1) or off (0), demilitarised pulse as a position among
+    // the pulse steps (0 = the sine at -1 .. steps - 1 = the sine at 1; render::borders::pulse_step_position)
     lines: vec4<f32>,
     // sea crossing width (map pixels), number of crossings, unused, unused
     straits: vec4<f32>,
@@ -65,6 +66,10 @@ const NO_TILE: u32 = 255u;
 const LINE_KINDS: u32 = 8u;
 const KIND_PROVINCE: u32 = 0u;
 const KIND_STATE: u32 = 1u;
+// The highlighted (demilitarised) kinds: the last two. Their pulse steps follow the kinds' rows in `profiles`, one
+// block of steps per highlighted kind, in this order.
+const FIRST_HIGHLIGHTED: u32 = 6u;
+const HIGHLIGHTED_KINDS: u32 = 2u;
 const FAR_AWAY: f32 = 1.0e9;
 const GAMMA: f32 = 2.2;
 
@@ -105,15 +110,32 @@ fn tile_colour(pixel: vec2<i32>, in_tile: vec2<f32>, grad_x: vec2<f32>, grad_y: 
     return vec4(select(colour, vec3(0.5), tile == NO_TILE), select(1.0e-4, 1.0, land));
 }
 
-// Running sum of line kind `kind`'s profile from one side of the strip to `v` (0..1 across it), linear between the
-// stored samples; 0 before the strip, the whole sum after it.
-fn profile_sum(kind: u32, v: f32) -> vec4<f32> {
+// Running sum of the profile in row `row` of `profiles` from one side of the strip to `v` (0..1 across it), linear
+// between the stored samples; 0 before the strip, the whole sum after it.
+fn profile_sum(row: u32, v: f32) -> vec4<f32> {
     let last = textureDimensions(profiles).x - 1u;
     let x = clamp(v, 0.0, 1.0) * f32(last);
     let i = min(u32(floor(x)), last);
-    let a = textureLoad(profiles, vec2(i, kind), 0);
-    let b = textureLoad(profiles, vec2(min(i + 1u, last), kind), 0);
+    let a = textureLoad(profiles, vec2(i, row), 0);
+    let b = textureLoad(profiles, vec2(min(i + 1u, last), row), 0);
     return mix(a, b, x - f32(i));
+}
+
+// Mean of line kind `kind`'s profile between `v0` and `v1` across the strip, times `scale`: colour × alpha in .rgb,
+// alpha in .a. A highlighted kind pulses: its profile is blended between the two pulse steps around `params.lines.w`
+// when the steps are present (otherwise its own row holds the pulse's mean).
+fn profile_mean(kind: u32, v0: f32, v1: f32, scale: f32) -> vec4<f32> {
+    let rows = textureDimensions(profiles).y;
+    let steps = select(0u, (rows - LINE_KINDS) / HIGHLIGHTED_KINDS, rows > LINE_KINDS);
+    if kind < FIRST_HIGHLIGHTED || steps < 2u {
+        return (profile_sum(kind, v1) - profile_sum(kind, v0)) * scale;
+    }
+    let position = clamp(params.lines.w, 0.0, f32(steps - 1u));
+    let step = min(u32(floor(position)), steps - 2u);
+    let first = LINE_KINDS + (kind - FIRST_HIGHLIGHTED) * steps + step;
+    let low = profile_sum(first, v1) - profile_sum(first, v0);
+    let high = profile_sum(first + 1u, v1) - profile_sum(first + 1u, v0);
+    return mix(low, high, position - f32(step)) * scale;
 }
 
 // Grid cell (column, row) of the map position `p` (x wrapped into the map, y clamped).
@@ -126,10 +148,23 @@ fn grid_cell(p: vec2<f32>) -> vec2<u32> {
     return min(vec2(u32(x / cell), u32(y / cell)), limit);
 }
 
+// The sRGB curves (stored value <-> linear light), for the lines composited in linear light.
+fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
+    return for_srgb_surface(c);
+}
+
+fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
+    let x = clamp(c, vec3(0.0), vec3(1.0));
+    let low = x * 12.92;
+    let high = 1.055 * pow(x, vec3(1.0 / 2.4)) - 0.055;
+    return select(high, low, x <= vec3(0.0031308));
+}
+
 // Draws the border lines over `colour` (gamma values) at map position `pos` (wrapped), where one screen pixel covers
 // `footprint` map pixels. For each line kind the nearest segment within reach decides the signed distance from the
 // line; the profile of that kind is averaged over the screen pixel across the line (so a line thinner than a pixel
-// stays continuous and faint) and laid over the colour by its alpha.
+// stays continuous and faint) and laid over the colour by its alpha. The highlighted kinds' profiles are in linear
+// light and are laid over in linear light (oracle M3); the others over the stored values.
 fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
     let width = params.borders.x;
     let map_width = params.map.x;
@@ -192,8 +227,12 @@ fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
         // Mean of the profile over the pixel: colour × alpha in .rgb, alpha in .a.
         let v0 = 0.5 + (d - 0.5 * footprint) / width;
         let v1 = 0.5 + (d + 0.5 * footprint) / width;
-        let mean = (profile_sum(kind, v1) - profile_sum(kind, v0)) * (width / footprint);
-        c = c * (1.0 - mean.a * opacity) + mean.rgb * opacity;
+        let mean = profile_mean(kind, v0, v1, width / footprint);
+        if kind >= FIRST_HIGHLIGHTED {
+            c = srgb_encode(srgb_decode(c) * (1.0 - mean.a * opacity) + mean.rgb * opacity);
+        } else {
+            c = c * (1.0 - mean.a * opacity) + mean.rgb * opacity;
+        }
     }
     return c;
 }

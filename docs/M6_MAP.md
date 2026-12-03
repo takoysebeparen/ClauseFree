@@ -168,6 +168,13 @@ cities, units), `interface/` map-mode sprites.
    without a rule drawn as rows of `strait.dds` dashes between the two coasts, 148 on 1.20, sizes calibrated on the
    oracle shots; placement and size look like the original's at `europe_x8` and close up, the colour is darker
    (unexplained, as the demilitarised red). Shots: `target/m6/borders4/`.
+   **Demilitarised pulse and red, 2026-12-03** (oracle M3, `CANON.md`, "Border lines"): the highlight pulses as the
+   shader says, `sin(2.5 × seconds)` (timed on the original: 2.50 rad/s); `--time <seconds>` holds the clock (shots
+   hold it at 0). The original's bloom pass was suspected for its lighter red and ruled out (same red with
+   `draw_bloom=no`); what fits the measurements is blending the highlighted strip in linear light, now done for the
+   demilitarised lines only. Our red now goes from about R 133 to 189 over the pulse; the original's band is still
+   narrower. Shots: `target/m6/pulse/`. The pulse was checked in screenshots at three fixed times, not watched
+   live in the window.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
 8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
    `CANON.md` as accepted.
@@ -188,5 +195,7 @@ Steps 1–2 are the slice for the first showable result (`ROADMAP.md`); 3 starts
   than at 28 (oracle M2), so the original's closest zoom is about 28 screen pixels per map pixel at Denmark, more
   than our closest (`MAX_MAGNIFICATION` = 16). M1's "`europe_max` is about our `--scale 0.0625`" is therefore too
   coarse; to be measured with the camera.
-- Why the original's red overlays (demilitarised highlight, strait dashes) are much lighter than their textures and
-  colours blended by alpha, while its black and dark-blue border lines match that blend.
+- ~~Why the original's red overlays are much lighter than their textures and colours blended by alpha?~~ For the
+  demilitarised highlight: blending in linear light (oracle M3); not bloom. Open: whether all lines and the strait
+  dashes blend that way too (their measurements are not clean enough yet), and why the original's lines are
+  narrower than our model of their textures.

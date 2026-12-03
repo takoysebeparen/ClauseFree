@@ -121,6 +121,8 @@ fn load_terrain_layers(game: &Game) -> Result<TerrainLayers, String> {
 struct BorderLayers {
     style: BorderStyle,
     profiles: Vec<BorderProfile>,
+    /// Highlighted profiles at every pulse step (`render::borders::load_pulse_profiles`); empty when unavailable.
+    pulse: Vec<BorderProfile>,
     grid: SegmentGrid,
     /// Sea crossings (`render::straits::gpu_data`) and their texture; `None` when the texture could not be read.
     straits: Option<(Vec<[f32; 4]>, Vec<dds::Image>)>,
@@ -129,6 +131,10 @@ struct BorderLayers {
 fn load_border_layers(game: &Game) -> Result<BorderLayers, String> {
     let style = BorderStyle::from_defines(&game.db.defines).map_err(|e| e.to_string())?;
     let profiles = render::borders::load_profiles(&game.vfs, &style).map_err(|e| e.to_string())?;
+    let pulse = render::borders::load_pulse_profiles(&game.vfs, &style).unwrap_or_else(|e| {
+        eprintln!("warning: demilitarised pulse unavailable: {e}");
+        Vec::new()
+    });
     let rules = render::borders::BorderRules::from_database(&game.db);
     let lines = render::borders::lines(&game.map, &game.layout, &rules);
     let grid = SegmentGrid::build(&lines, (game.map.width(), game.map.height()));
@@ -145,7 +151,7 @@ fn load_border_layers(game: &Game) -> Result<BorderLayers, String> {
             None
         }
     };
-    Ok(BorderLayers { style, profiles, grid, straits })
+    Ok(BorderLayers { style, profiles, pulse, grid, straits })
 }
 
 fn main() -> ExitCode {
@@ -282,7 +288,10 @@ fn run_window(options: Options, view: MapView, state: MapState) -> ExitCode {
         .insert_resource(Settings(options))
         .insert_resource(state)
         .add_systems(Startup, setup)
-        .add_systems(Update, (zoom, pan, switch_mode, follow_camera_height, quit_on_escape, auto_screenshot).chain())
+        .add_systems(
+            Update,
+            (zoom, pan, switch_mode, follow_camera_height, animate_pulse, quit_on_escape, auto_screenshot).chain(),
+        )
         .run();
     match exit {
         AppExit::Success => ExitCode::SUCCESS,
@@ -351,7 +360,10 @@ fn setup(
         Some(o) => (add(rgba_raster(&o.colour, Sampling::map(true))), add(r8_raster(&o.depth, Sampling::map(true)))),
         None => (add(placeholder(TextureFormat::Rgba8Unorm)), add(placeholder(TextureFormat::R8Unorm))),
     };
-    let profiles = add(profile_texture(pending.borders.as_ref().map_or(&[][..], |b| &b.profiles[..])));
+    let profiles = add(match &pending.borders {
+        Some(b) => profile_texture(&b.profiles, &b.pulse),
+        None => profile_texture(&[], &[]),
+    });
     let [segments, cell_offsets, cell_entries] =
         grid_buffers(pending.borders.as_ref().map(|b| &b.grid)).map(|buffer| buffers.add(buffer));
     let strait_layers = pending.borders.as_ref().and_then(|b| b.straits.as_ref());
@@ -368,6 +380,7 @@ fn setup(
         params.set_borders(&b.style, &b.grid);
         let (province, state_lines) = line_opacity_for(&b.style, scale, win.0);
         params.set_line_opacity(province, state_lines);
+        params.set_pulse(effects_clock_start(&settings.0));
         commands.insert_resource(LineFade(b.style));
         if let Some((data, _)) = &b.straits {
             params.set_straits(&render::straits::StraitStyle::default(), data.len() / 2);
@@ -523,6 +536,34 @@ fn follow_camera_height(
         if let Some((province, state)) = lines {
             material.params.set_line_opacity(province, state);
         }
+    }
+}
+
+/// Seconds on the effects' clock at start: `--time`, or 0.
+fn effects_clock_start(options: &Options) -> f64 {
+    options.time.unwrap_or(0.0)
+}
+
+/// Whether the effects' clock is held still: `--time` given, or a screenshot (repeatable shots).
+fn effects_clock_held(options: &Options) -> bool {
+    options.time.is_some() || options.screenshot.is_some()
+}
+
+/// Moves the demilitarised pulse with the clock (seconds since start, **guess**: the original's shader time is in
+/// seconds), unless the clock is held.
+fn animate_pulse(
+    time: Res<Time>,
+    settings: Res<Settings>,
+    handle: Option<Res<MapHandle>>,
+    line_fade: Option<Res<LineFade>>,
+    mut materials: ResMut<Assets<MapMaterial>>,
+) {
+    if effects_clock_held(&settings.0) || line_fade.is_none() {
+        return;
+    }
+    let Some(handle) = handle else { return };
+    if let Some(mut material) = materials.get_mut(&handle.0) {
+        material.params.set_pulse(effects_clock_start(&settings.0) + time.elapsed_secs_f64());
     }
 }
 
