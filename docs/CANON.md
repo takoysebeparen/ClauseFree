@@ -1198,6 +1198,36 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   437 impassable and 66 demilitarised lines), `data` loader test, `app::view` and `map_material` tests, oracles M1
   and M2 by eye and by pixel values.
 
+### Strait crossings
+- Status: facts from data files and a shipped shader file (read for facts only); sizes calibrated on the oracle
+  shots; compared by eye (2026-12-03).
+- Behaviour (facts):
+  - `map/adjacencies.csv` lines of type `sea` (151 on 1.20) connect two land provinces over a sea province
+    (`Through`). 12 give `start_x;start_y;stop_x;stop_y`; their rows count from the **bottom** of the map
+    (Denmark near y = 1620 of 2048, Panama near 1009, New Britain near 550), and the two points lie 2 to 20 pixels
+    apart, on the two coasts. Three name an adjacency rule: `KIEL_CANAL`, `PANAMA_CANAL`, `SUEZ_CANAL`.
+  - The original draws a textured quad (`gfx/FX/strait.shader`: texture, distance fog, alpha blending) with
+    `map/terrain/strait.dds`: 64 × 64, dark red (46, 4, 5) at alpha 191 in the middle 12 columns, two dashes of 24
+    rows with gaps of 8 per repeat.
+- Observed (oracle M1 `europe_x8`, oracle M2 `straits_*`): short rows of red dashes across the water between the
+  two coasts, always an even number (2 or 4); at `europe_x8` a dash is 4 × 3 screen pixels with 1-pixel gaps; at 32
+  wheel steps 20 × 17 with 5-pixel gaps (about 5 times larger). None over the Kiel canal. The dashes measure
+  about (155, 97, 125) over water (155, 160, 188): far lighter and pinker than the texture blended by its alpha
+  would give (about (69, 43, 51)); not explained (see the demilitarised red in "Border lines": same kind of gap).
+- Ours (`render::straits`, drawn by `app/src/map.wgsl`, own code; guesses):
+  - Ends: the given points (rows flipped, pixel centres), else the closest pair of coast pixels (next to water) of
+    the two provinces; across the east-west seam when that is shorter. All 148 non-canal crossings of 1.20 are
+    placed (lengths 1 to 30 map pixels).
+  - Lines with an adjacency rule (the canals) are not drawn.
+  - Quad 3 map pixels wide, the texture repeated a whole number of times (the length over 1.8 map pixels, rounded,
+    at least once): **calibrated** on `europe_x8` with about 5.6 screen pixels per map pixel at Denmark (our
+    `--scale 0.125` shows Denmark about 1.43 times larger than the original at 28 steps).
+  - Composited like the border lines (gamma values, by the texture's alpha), without the distance fog.
+- Differences still seen (`target/m6/borders4/`): our dashes are dark red, the original's light red; the
+  perspective of the original turns them into parallelograms.
+- Test: `render::straits` unit test, `crates/render/tests/straits.rs` (synthetic map incl. the seam and the row
+  flip; real map with `HOI4_DIR`), oracles M1 and M2 by eye.
+
 ### Map camera, wrap-around and map modes (oracle M1)
 - Status: verified by observation (screenshots, game 1.20.1.0.0fd1, settings in `oracle/README.md`, M1)
 - Source: oracle scenario M1, 2026-12-02; shots in `target/m6/original/` (not committed)

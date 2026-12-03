@@ -9,6 +9,7 @@ pub mod borders;
 pub mod colors;
 pub mod overlay;
 pub mod political;
+pub mod straits;
 pub mod terrain;
 
 use std::io::Write;

@@ -11,6 +11,7 @@ use bevy::shader::ShaderRef;
 use bevy::sprite_render::Material2d;
 use map::Raster;
 use render::borders::{BorderProfile, BorderStyle, LineKind, SegmentGrid};
+use render::straits::StraitStyle;
 use render::terrain;
 
 use crate::view::MapMode;
@@ -25,6 +26,7 @@ pub struct MapParams {
     pub view: Vec4,
     pub borders: Vec4,
     pub lines: Vec4,
+    pub straits: Vec4,
 }
 
 impl MapParams {
@@ -50,7 +52,13 @@ impl MapParams {
             view: Vec4::new(mode_index(mode), fade, 0.0, 0.0),
             borders: Vec4::ZERO,
             lines: Vec4::ZERO,
+            straits: Vec4::ZERO,
         }
+    }
+
+    /// Turns the sea crossings on: quad width in map pixels and how many crossings the buffer holds.
+    pub fn set_straits(&mut self, style: &StraitStyle, count: usize) {
+        self.straits = Vec4::new(style.width, count as f32, 0.0, 0.0);
     }
 
     /// Turns the border lines on: their width, and the size of the segment grid they are read from.
@@ -128,6 +136,13 @@ pub struct MapMaterial {
     /// Running sums of the border textures' profiles across the line ([`profile_texture`]).
     #[texture(23, sample_type = "float", filterable = false)]
     pub profiles: Handle<Image>,
+    /// Sea crossings, two values each (`render::straits::gpu_data`).
+    #[storage(24, read_only)]
+    pub straits: Handle<ShaderBuffer>,
+    /// `map/terrain/strait.dds`, repeating both ways.
+    #[texture(25)]
+    #[sampler(26)]
+    pub strait_texture: Handle<Image>,
 }
 
 /// Path of the shader embedded in the binary (`embedded_asset!` in `main.rs`).
@@ -235,6 +250,12 @@ pub fn grid_buffers(grid: Option<&SegmentGrid>) -> [ShaderBuffer; 3] {
         ShaderBuffer::new(or_zero(offsets), usage),
         ShaderBuffer::new(or_zero(entries), usage),
     ]
+}
+
+/// The sea crossings as a storage buffer (one zero value when there are none: a binding cannot be empty).
+pub fn strait_buffer(data: &[[f32; 4]]) -> ShaderBuffer {
+    let values = if data.is_empty() { vec![[0.0f32; 4]] } else { data.to_vec() };
+    ShaderBuffer::new(values, RenderAssetUsages::RENDER_WORLD)
 }
 
 /// The running sums of the border profiles (`BorderProfile::cumulative`), one row per line kind in the order of

@@ -23,6 +23,8 @@ struct MapParams {
     borders: vec4<f32>,
     // province line opacity, state line opacity, lines on (1) or off (0), unused
     lines: vec4<f32>,
+    // sea crossing width (map pixels), number of crossings, unused, unused
+    straits: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> params: MapParams;
@@ -49,6 +51,9 @@ struct MapParams {
 @group(2) @binding(21) var<storage, read> cell_offsets: array<u32>;
 @group(2) @binding(22) var<storage, read> cell_entries: array<u32>;
 @group(2) @binding(23) var profiles: texture_2d<f32>;
+@group(2) @binding(24) var<storage, read> straits: array<vec4<f32>>;
+@group(2) @binding(25) var strait_texture: texture_2d<f32>;
+@group(2) @binding(26) var strait_sampler: sampler;
 
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -193,6 +198,41 @@ fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
     return c;
 }
 
+// Draws the sea crossings (render::straits) over `colour` (gamma values) at map position `pos` (wrapped): each is a
+// quad of `params.straits.x` map pixels across, with the crossing texture repeated a whole number of times along it
+// and laid over the colour by the texture's alpha.
+fn draw_straits(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let width = params.straits.x;
+    let count = u32(params.straits.y);
+    let map_width = params.map.x;
+    var c = colour;
+    for (var i = 0u; i < count; i++) {
+        let ends = straits[2u * i];
+        let repeats = straits[2u * i + 1u].x;
+        let a = ends.xy;
+        let ab = ends.zw - a;
+        let length_sq = dot(ab, ab);
+        if length_sq <= 0.0 {
+            continue;
+        }
+        let p = vec2(pos.x + map_width * round((a.x - pos.x) / map_width), pos.y);
+        let t = dot(p - a, ab) / length_sq;
+        if t < 0.0 || t > 1.0 {
+            continue;
+        }
+        let len = sqrt(length_sq);
+        let across = (ab.x * (p.y - a.y) - ab.y * (p.x - a.x)) / len;
+        if abs(across) > 0.5 * width {
+            continue;
+        }
+        let uv = vec2(0.5 + across / width, t * repeats);
+        let grad = vec2(footprint / width, footprint * repeats / len);
+        let texel = textureSampleGrad(strait_texture, strait_sampler, uv, vec2(grad.x, 0.0), vec2(0.0, grad.y));
+        c = mix(c, texel.rgb, texel.a);
+    }
+    return c;
+}
+
 @fragment
 fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
     let size = params.map.xy;
@@ -277,6 +317,10 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
     if mode != 2u && params.lines.z > 0.5 {
         let footprint = max(max(length(dx), length(dy)), 1.0e-4);
         shown = draw_lines(shown, pos, footprint);
+    }
+    if mode != 2u && params.straits.y > 0.5 {
+        let footprint = max(max(length(dx), length(dy)), 1.0e-4);
+        shown = draw_straits(shown, pos, footprint);
     }
     return vec4(for_srgb_surface(shown), 1.0);
 }

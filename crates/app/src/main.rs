@@ -122,6 +122,8 @@ struct BorderLayers {
     style: BorderStyle,
     profiles: Vec<BorderProfile>,
     grid: SegmentGrid,
+    /// Sea crossings (`render::straits::gpu_data`) and their texture; `None` when the texture could not be read.
+    straits: Option<(Vec<[f32; 4]>, Vec<dds::Image>)>,
 }
 
 fn load_border_layers(game: &Game) -> Result<BorderLayers, String> {
@@ -131,7 +133,19 @@ fn load_border_layers(game: &Game) -> Result<BorderLayers, String> {
     let lines = render::borders::lines(&game.map, &game.layout, &rules);
     let grid = SegmentGrid::build(&lines, (game.map.width(), game.map.height()));
     eprintln!("borders: {} lines, {} segments", lines.len(), grid.segments.len());
-    Ok(BorderLayers { style, profiles, grid })
+    let straits = match render::straits::load_texture(&game.vfs) {
+        Ok(texture) => {
+            let (placed, unplaced) =
+                render::straits::straits(&game.map, &game.layout, &game.db, &render::straits::StraitStyle::default());
+            eprintln!("straits: {} crossings, {} not placed", placed.len(), unplaced.len());
+            Some((render::straits::gpu_data(&placed), texture))
+        }
+        Err(e) => {
+            eprintln!("warning: sea crossings unavailable: {e}");
+            None
+        }
+    };
+    Ok(BorderLayers { style, profiles, grid, straits })
 }
 
 fn main() -> ExitCode {
@@ -304,6 +318,7 @@ fn setup(
 ) {
     use map_material::{
         grid_buffers, mip_chain, placeholder, profile_texture, r8_raster, r8_uint_raster, rgb_raster, rgba_raster,
+        strait_buffer,
     };
     let pending = std::mem::replace(
         &mut state.pending,
@@ -339,6 +354,12 @@ fn setup(
     let profiles = add(profile_texture(pending.borders.as_ref().map_or(&[][..], |b| &b.profiles[..])));
     let [segments, cell_offsets, cell_entries] =
         grid_buffers(pending.borders.as_ref().map(|b| &b.grid)).map(|buffer| buffers.add(buffer));
+    let strait_layers = pending.borders.as_ref().and_then(|b| b.straits.as_ref());
+    let straits = buffers.add(strait_buffer(strait_layers.map_or(&[][..], |s| &s.0[..])));
+    let strait_texture = match strait_layers {
+        Some((_, levels)) => add(mip_chain(levels, Sampling { linear: true, repeat_x: true, repeat_y: true })),
+        None => add(placeholder(TextureFormat::Rgba8Unorm)),
+    };
 
     let win = window_size(&window);
     let scale = view::clamp_scale(settings.0.scale.unwrap_or(f32::INFINITY), view.size, win);
@@ -348,6 +369,9 @@ fn setup(
         let (province, state_lines) = line_opacity_for(&b.style, scale, win.0);
         params.set_line_opacity(province, state_lines);
         commands.insert_resource(LineFade(b.style));
+        if let Some((data, _)) = &b.straits {
+            params.set_straits(&render::straits::StraitStyle::default(), data.len() / 2);
+        }
     }
     drop(pending);
     let material = materials.add(MapMaterial {
@@ -366,6 +390,8 @@ fn setup(
         cell_offsets,
         cell_entries,
         profiles,
+        straits,
+        strait_texture,
     });
     let mesh = meshes.add(Rectangle::new(view.size.0 as f32, view.size.1 as f32));
     // The map wraps east-west: copies to the left and right fill the view past either edge.

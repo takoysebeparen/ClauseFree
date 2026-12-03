@@ -164,6 +164,10 @@ cities, units), `interface/` map-mode sprites.
    and lighter with a tick pattern; demilitarised lines also run between adjacent demilitarised states, as ours;
    the red pulses strongly (R about 161 to 230), ours is static and darker. Next for borders: strait crossings
    (red dashes over the Danish straits), the pulse, the impassable pattern.
+   **Strait crossings, 2026-12-03** (`render::straits`; `CANON.md`, "Strait crossings"): the `sea` adjacencies
+   without a rule drawn as rows of `strait.dds` dashes between the two coasts, 148 on 1.20, sizes calibrated on the
+   oracle shots; placement and size look like the original's at `europe_x8` and close up, the colour is darker
+   (unexplained, as the demilitarised red). Shots: `target/m6/borders4/`.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
 8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
    `CANON.md` as accepted.
@@ -180,3 +184,9 @@ Steps 1–2 are the slice for the first showable result (`ROADMAP.md`); 3 starts
 - At which camera heights the original switches between its zoom levels (terrain detail, political colour, map
   names). `00_graphics.lua` has several `*_CAMERA_*` cut-offs; which ones drive the map look is to be measured.
 - What the three detail levels `_0/_1/_2` of each texture are (graphics settings or zoom levels).
+- The last wheel steps zoom far more than the earlier ones: the strait dashes are about 5 times larger at 32 steps
+  than at 28 (oracle M2), so the original's closest zoom is about 28 screen pixels per map pixel at Denmark, more
+  than our closest (`MAX_MAGNIFICATION` = 16). M1's "`europe_max` is about our `--scale 0.0625`" is therefore too
+  coarse; to be measured with the camera.
+- Why the original's red overlays (demilitarised highlight, strait dashes) are much lighter than their textures and
+  colours blended by alpha, while its black and dark-blue border lines match that blend.
