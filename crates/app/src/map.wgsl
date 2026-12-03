@@ -1,9 +1,9 @@
-// The ClauseFree map: terrain, water and country colours, drawn per screen pixel.
+// The ClauseFree map: terrain, water, country colours and border lines, drawn per screen pixel.
 //
 // Written for ClauseFree from the facts in docs/CANON.md ("Map rendering", "Country colours over the terrain");
 // every number comes in through `params` from the Rust side, where its source is documented. The CPU painters in
 // crates/render (terrain.rs, overlay.rs) compute the same at one texel per map pixel; this shader adds the full
-// resolution atlas, mip levels and the camera-dependent country fill.
+// resolution atlas, mip levels, the camera-dependent country fill and the border lines (render::borders).
 //
 // Map position: x grows east, y grows south, in map pixels (the province bitmap's pixels); world origin at the map
 // centre with y up, as in crates/app/src/view.rs.
@@ -19,6 +19,10 @@ struct MapParams {
     sun: vec4<f32>,
     // view mode (0 overlay, 1 terrain, 2 political), country colour fade, unused, unused
     view: vec4<f32>,
+    // border line width (map pixels), segment grid cell size (map pixels), grid columns, grid rows
+    borders: vec4<f32>,
+    // province line opacity, state line opacity, lines on (1) or off (0), unused
+    lines: vec4<f32>,
 }
 
 @group(2) @binding(0) var<uniform> params: MapParams;
@@ -41,6 +45,10 @@ struct MapParams {
 @group(2) @binding(17) var depth_sampler: sampler;
 @group(2) @binding(18) var political: texture_2d<f32>;
 @group(2) @binding(19) var political_sampler: sampler;
+@group(2) @binding(20) var<storage, read> segments: array<vec4<f32>>;
+@group(2) @binding(21) var<storage, read> cell_offsets: array<u32>;
+@group(2) @binding(22) var<storage, read> cell_entries: array<u32>;
+@group(2) @binding(23) var profiles: texture_2d<f32>;
 
 struct FragmentInput {
     @builtin(position) position: vec4<f32>,
@@ -48,6 +56,11 @@ struct FragmentInput {
 }
 
 const NO_TILE: u32 = 255u;
+// Line kinds, in drawing order (render::borders::LineKind::ALL).
+const LINE_KINDS: u32 = 5u;
+const KIND_PROVINCE: u32 = 0u;
+const KIND_STATE: u32 = 1u;
+const FAR_AWAY: f32 = 1.0e9;
 const GAMMA: f32 = 2.2;
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -85,6 +98,99 @@ fn tile_colour(pixel: vec2<i32>, in_tile: vec2<f32>, grad_x: vec2<f32>, grad_y: 
     let colour = textureSampleGrad(atlas, atlas_sampler, (corner + in_tile) / params.map.w, grad_x, grad_y).rgb;
     let land = textureLoad(heights, pixel, 0).r * 255.0 >= params.terrain.z;
     return vec4(select(colour, vec3(0.5), tile == NO_TILE), select(1.0e-4, 1.0, land));
+}
+
+// Running sum of line kind `kind`'s profile from one side of the strip to `v` (0..1 across it), linear between the
+// stored samples; 0 before the strip, the whole sum after it.
+fn profile_sum(kind: u32, v: f32) -> vec4<f32> {
+    let last = textureDimensions(profiles).x - 1u;
+    let x = clamp(v, 0.0, 1.0) * f32(last);
+    let i = min(u32(floor(x)), last);
+    let a = textureLoad(profiles, vec2(i, kind), 0);
+    let b = textureLoad(profiles, vec2(min(i + 1u, last), kind), 0);
+    return mix(a, b, x - f32(i));
+}
+
+// Grid cell (column, row) of the map position `p` (x wrapped into the map, y clamped).
+fn grid_cell(p: vec2<f32>) -> vec2<u32> {
+    let size = params.map.xy;
+    let x = p.x - floor(p.x / size.x) * size.x;
+    let y = clamp(p.y, 0.0, size.y - 1.0);
+    let cell = params.borders.y;
+    let limit = vec2(u32(params.borders.z) - 1u, u32(params.borders.w) - 1u);
+    return min(vec2(u32(x / cell), u32(y / cell)), limit);
+}
+
+// Draws the border lines over `colour` (gamma values) at map position `pos` (wrapped), where one screen pixel covers
+// `footprint` map pixels. For each line kind the nearest segment within reach decides the signed distance from the
+// line; the profile of that kind is averaged over the screen pixel across the line (so a line thinner than a pixel
+// stays continuous and faint) and laid over the colour by its alpha.
+fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let width = params.borders.x;
+    let map_width = params.map.x;
+    // Segments farther than this cannot touch the pixel. The 2 × 2 cells around it hold every segment that close as
+    // long as the reach is at most half a cell.
+    let reach = min(0.5 * (width + footprint), 0.5 * params.borders.y);
+    var nearest = array<f32, 5>(FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY, FAR_AWAY);
+    let low = grid_cell(pos - vec2(reach));
+    let high = grid_cell(pos + vec2(reach));
+    let columns = u32(params.borders.z);
+    for (var j = 0u; j < 2u; j++) {
+        let row = select(low.y, high.y, j == 1u);
+        if j == 1u && high.y == low.y {
+            continue;
+        }
+        for (var i = 0u; i < 2u; i++) {
+            let column = select(low.x, high.x, i == 1u);
+            if i == 1u && high.x == low.x {
+                continue;
+            }
+            let cell = row * columns + column;
+            for (var e = cell_offsets[cell]; e < cell_offsets[cell + 1u]; e++) {
+                let entry = cell_entries[e];
+                let kind = entry & 7u;
+                let s = segments[entry >> 3u];
+                let a = s.xy;
+                let b = s.zw;
+                // The segment may lie past the seam (x unwrapped): move the pixel by whole map widths next to it.
+                let p = vec2(pos.x + map_width * round((a.x - pos.x) / map_width), pos.y);
+                let ab = b - a;
+                let length_sq = dot(ab, ab);
+                if length_sq <= 0.0 || kind >= LINE_KINDS {
+                    continue;
+                }
+                let t = clamp(dot(p - a, ab) / length_sq, 0.0, 1.0);
+                let distance = length(p - (a + ab * t));
+                let side = select(-1.0, 1.0, ab.x * (p.y - a.y) - ab.y * (p.x - a.x) >= 0.0);
+                if distance < abs(nearest[kind]) {
+                    nearest[kind] = side * distance;
+                }
+            }
+        }
+    }
+
+    var c = colour;
+    for (var kind = 0u; kind < LINE_KINDS; kind++) {
+        let d = nearest[kind];
+        if abs(d) >= reach {
+            continue;
+        }
+        var opacity = 1.0;
+        if kind == KIND_PROVINCE {
+            opacity = params.lines.x;
+        } else if kind == KIND_STATE {
+            opacity = params.lines.y;
+        }
+        if opacity <= 0.0 {
+            continue;
+        }
+        // Mean of the profile over the pixel: colour × alpha in .rgb, alpha in .a.
+        let v0 = 0.5 + (d - 0.5 * footprint) / width;
+        let v1 = 0.5 + (d + 0.5 * footprint) / width;
+        let mean = (profile_sum(kind, v1) - profile_sum(kind, v0)) * (width / footprint);
+        c = c * (1.0 - mean.a * opacity) + mean.rgb * opacity;
+    }
+    return c;
 }
 
 @fragment
@@ -166,6 +272,11 @@ fn fragment(in: FragmentInput) -> @location(0) vec4<f32> {
         shown = terrain;
     } else if mode == 2u {
         shown = political_colour;
+    }
+    // The flat political view has its own one-pixel borders.
+    if mode != 2u && params.lines.z > 0.5 {
+        let footprint = max(max(length(dx), length(dy)), 1.0e-4);
+        shown = draw_lines(shown, pos, footprint);
     }
     return vec4(for_srgb_surface(shown), 1.0);
 }

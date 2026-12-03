@@ -1,5 +1,5 @@
-//! ClauseFree window: the map at the start date, as country colours over the terrain (as the original shows it), as
-//! bare terrain or as the flat political map (`docs/M6_MAP.md`, steps 2 and 5).
+//! ClauseFree window: the map at the start date, as country colours over the terrain with border lines (as the
+//! original shows it), as bare terrain or as the flat political map (`docs/M6_MAP.md`, steps 2, 5 and 6).
 //!
 //! A developer build, not the game interface. Controls: mouse wheel zooms at the cursor, left or middle mouse button
 //! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Escape quits.
@@ -22,6 +22,7 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_dis
 use bevy::sprite_render::{Material2dPlugin, MeshMaterial2d};
 use bevy::window::{PrimaryWindow, WindowResolution};
 use map::Raster;
+use render::borders::{BorderProfile, BorderStyle, SegmentGrid};
 use render::overlay::{OverlayLayers, OverlayStyle};
 use render::terrain::{TerrainInputs, TerrainStyle, TerrainTextures};
 
@@ -116,6 +117,22 @@ fn load_terrain_layers(game: &Game) -> Result<TerrainLayers, String> {
     Ok(TerrainLayers { tiles: inputs.tile_raster(), heights: inputs.heights, normals: inputs.normals, textures })
 }
 
+/// What the GPU needs to draw the border lines.
+struct BorderLayers {
+    style: BorderStyle,
+    profiles: Vec<BorderProfile>,
+    grid: SegmentGrid,
+}
+
+fn load_border_layers(game: &Game) -> Result<BorderLayers, String> {
+    let style = BorderStyle::from_defines(&game.db.defines).map_err(|e| e.to_string())?;
+    let profiles = render::borders::load_profiles(&game.vfs).map_err(|e| e.to_string())?;
+    let lines = render::borders::lines(&game.map, &game.layout, &render::borders::regions(&game.db));
+    let grid = SegmentGrid::build(&lines, (game.map.width(), game.map.height()));
+    eprintln!("borders: {} lines, {} segments", lines.len(), grid.segments.len());
+    Ok(BorderLayers { style, profiles, grid })
+}
+
 fn main() -> ExitCode {
     let options = match view::parse_args(std::env::args().skip(1)) {
         Ok(o) => o,
@@ -153,6 +170,13 @@ fn main() -> ExitCode {
             None
         }
     };
+    let borders = match load_border_layers(&game) {
+        Ok(b) => Some(b),
+        Err(e) => {
+            eprintln!("warning: border lines unavailable: {e}");
+            None
+        }
+    };
     let mut available = Vec::new();
     if terrain.is_some() && overlay.is_some() {
         available.push(MapMode::Overlay);
@@ -182,7 +206,7 @@ fn main() -> ExitCode {
     if shown != options.mode {
         eprintln!("warning: the {} view is unavailable; showing {}", options.mode.name(), shown.name());
     }
-    let pending = PendingMap { political, terrain, overlay };
+    let pending = PendingMap { political, terrain, overlay, borders };
     run_window(options, MapView { size, start_center }, MapState { shown, available, pending })
 }
 
@@ -191,6 +215,7 @@ struct PendingMap {
     political: Raster<[u8; 4]>,
     terrain: Option<TerrainLayers>,
     overlay: Option<OverlayLayers>,
+    borders: Option<BorderLayers>,
 }
 
 #[derive(Resource)]
@@ -212,6 +237,10 @@ struct MapState {
 
 #[derive(Resource)]
 struct MapHandle(Handle<MapMaterial>);
+
+/// Fade heights of the province and state lines, when lines are drawn.
+#[derive(Resource)]
+struct LineFade(BorderStyle);
 
 /// One of the side-by-side copies of the map (`view::MAP_COPY_OFFSETS`).
 #[derive(Component)]
@@ -255,10 +284,16 @@ fn fade_for(scale: f32, window_width: f32) -> f32 {
     render::overlay::camera_fade(view::camera_height(scale, window_width))
 }
 
+/// Opacity of the province and state lines for the current view.
+fn line_opacity_for(style: &BorderStyle, scale: f32, window_width: f32) -> (f32, f32) {
+    style.opacities(view::border_fade_height(scale, window_width))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
+    mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<MapMaterial>>,
     mut state: ResMut<MapState>,
@@ -266,10 +301,12 @@ fn setup(
     settings: Res<Settings>,
     window: Single<&Window, With<PrimaryWindow>>,
 ) {
-    use map_material::{mip_chain, placeholder, r8_raster, r8_uint_raster, rgb_raster, rgba_raster};
+    use map_material::{
+        grid_buffers, mip_chain, placeholder, profile_texture, r8_raster, r8_uint_raster, rgb_raster, rgba_raster,
+    };
     let pending = std::mem::replace(
         &mut state.pending,
-        PendingMap { political: Raster::from_fn(0, 0, |_, _| [0; 4]), terrain: None, overlay: None },
+        PendingMap { political: Raster::from_fn(0, 0, |_, _| [0; 4]), terrain: None, overlay: None, borders: None },
     );
     let mut add = |image: Image| images.add(image);
     let political = add(rgba_raster(&pending.political, Sampling::map(false)));
@@ -298,11 +335,20 @@ fn setup(
         Some(o) => (add(rgba_raster(&o.colour, Sampling::map(true))), add(r8_raster(&o.depth, Sampling::map(true)))),
         None => (add(placeholder(TextureFormat::Rgba8Unorm)), add(placeholder(TextureFormat::R8Unorm))),
     };
-    drop(pending);
+    let profiles = add(profile_texture(pending.borders.as_ref().map_or(&[][..], |b| &b.profiles[..])));
+    let [segments, cell_offsets, cell_entries] =
+        grid_buffers(pending.borders.as_ref().map(|b| &b.grid)).map(|buffer| buffers.add(buffer));
 
     let win = window_size(&window);
     let scale = view::clamp_scale(settings.0.scale.unwrap_or(f32::INFINITY), view.size, win);
-    let params = MapParams::new(view.size, &TerrainStyle::default(), state.shown, fade_for(scale, win.0));
+    let mut params = MapParams::new(view.size, &TerrainStyle::default(), state.shown, fade_for(scale, win.0));
+    if let Some(b) = &pending.borders {
+        params.set_borders(&b.style, &b.grid);
+        let (province, state_lines) = line_opacity_for(&b.style, scale, win.0);
+        params.set_line_opacity(province, state_lines);
+        commands.insert_resource(LineFade(b.style));
+    }
+    drop(pending);
     let material = materials.add(MapMaterial {
         params,
         tiles,
@@ -315,6 +361,10 @@ fn setup(
         owner,
         depth,
         political,
+        segments,
+        cell_offsets,
+        cell_entries,
+        profiles,
     });
     let mesh = meshes.add(Rectangle::new(view.size.0 as f32, view.size.1 as f32));
     // The map wraps east-west: copies to the left and right fill the view past either edge.
@@ -423,19 +473,29 @@ fn switch_mode(
     }
 }
 
-/// Keeps the country colour's fade in step with the zoom (only touching the material when it changes).
+/// Keeps the country colour's fade and the province and state lines' opacity in step with the zoom (only touching
+/// the material when they change).
 fn follow_camera_height(
     handle: Option<Res<MapHandle>>,
+    line_fade: Option<Res<LineFade>>,
     mut materials: ResMut<Assets<MapMaterial>>,
     window: Single<&Window, With<PrimaryWindow>>,
     camera: Single<&Projection, With<Camera2d>>,
 ) {
     let Projection::Orthographic(ortho) = *camera else { return };
     let Some(handle) = handle else { return };
-    let fade = fade_for(ortho.scale, window_size(&window).0);
-    let changed = materials.get(&handle.0).is_some_and(|m| (m.params.view.y - fade).abs() > 1e-4);
+    let width = window_size(&window).0;
+    let fade = fade_for(ortho.scale, width);
+    let lines = line_fade.map(|f| line_opacity_for(&f.0, ortho.scale, width));
+    let changed = materials.get(&handle.0).is_some_and(|m| {
+        (m.params.view.y - fade).abs() > 1e-4
+            || lines.is_some_and(|(p, s)| (m.params.lines.x - p).abs() > 1e-4 || (m.params.lines.y - s).abs() > 1e-4)
+    });
     if changed && let Some(mut material) = materials.get_mut(&handle.0) {
         material.params.set_fade(fade);
+        if let Some((province, state)) = lines {
+            material.params.set_line_opacity(province, state);
+        }
     }
 }
 

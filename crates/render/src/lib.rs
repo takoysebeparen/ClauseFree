@@ -5,6 +5,7 @@
 //! The window that shows these views lives in the `app` crate (Bevy); this crate stays headless so that it can be
 //! tested everywhere.
 
+pub mod borders;
 pub mod colors;
 pub mod overlay;
 pub mod political;

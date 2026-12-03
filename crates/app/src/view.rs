@@ -163,6 +163,22 @@ pub fn camera_height(scale: f32, window_width: f32) -> f32 {
     scale * window_width * CAMERA_HEIGHT_PER_VIEW_PIXEL
 }
 
+/// Value compared with the province and state line fade heights (`NGraphics.PROVINCE_BORDER_FADE_NEAR/FAR` = 200 /
+/// 300, `STATE_BORDER_FADE_NEAR/FAR` = 400 / 500) per map pixel of view width.
+///
+/// **Calibrated guess** (`docs/CANON.md`, "Border lines"): the files do not say what those heights are measured
+/// in. They cannot be the camera height of [`CAMERA_HEIGHT_PER_VIEW_PIXEL`]: oracle M1 shows province lines at full
+/// strength at `europe_x8` (200 map pixels across, camera height 340 there, past the province "far" of 300). The
+/// shots bound the factor: province and state lines at full strength at `europe_x8` (≤ 200 / 200 = 1.0), none on
+/// land at `europe_x2` (800 across; state "far" 500 / 800 = 0.625 or more). 0.8 lies between; nothing narrower is
+/// measured. To be replaced by a measurement of the original's camera.
+pub const BORDER_FADE_HEIGHT_PER_VIEW_PIXEL: f32 = 0.8;
+
+/// The value the line fade heights are compared with, for a view ([`BORDER_FADE_HEIGHT_PER_VIEW_PIXEL`]).
+pub fn border_fade_height(scale: f32, window_width: f32) -> f32 {
+    scale * window_width * BORDER_FADE_HEIGHT_PER_VIEW_PIXEL
+}
+
 /// World position (origin at the map centre, y up) of the centre of map pixel `(x, y)` (origin top-left, y down).
 pub fn pixel_to_world(x: f32, y: f32, map: (u32, u32)) -> (f32, f32) {
     (x + 0.5 - map.0 as f32 / 2.0, map.1 as f32 / 2.0 - (y + 0.5))
@@ -238,6 +254,14 @@ mod tests {
         assert!((camera_height(0.125, 1600.0) - 340.0).abs() < 1e-3);
         assert!((camera_height(0.0625, 1600.0) - 170.0).abs() < 1e-3);
         assert!((camera_height(1.0 / MAX_MAGNIFICATION, 1600.0) - 170.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn border_fade_height_stays_inside_the_oracle_bounds() {
+        // `europe_x8`: province lines (fade 200..300) at full strength; `europe_x2`: no state lines (fade 400..500).
+        assert!(border_fade_height(0.125, 1600.0) <= 200.0);
+        assert!(border_fade_height(0.5, 1600.0) >= 500.0);
+        assert!((border_fade_height(0.25, 1600.0) - 320.0).abs() < 1e-3);
     }
 
     #[test]

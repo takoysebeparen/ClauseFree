@@ -1,14 +1,16 @@
-//! The GPU map: a 2D material whose fragment shader (`map.wgsl`) draws the terrain, water and country colours per
-//! screen pixel. The layers it reads are prepared on the CPU by `render` (headless, tested); this module only turns
+//! The GPU map: a 2D material whose fragment shader (`map.wgsl`) draws the terrain, water, country colours and
+//! border lines per screen pixel. The layers it reads are prepared on the CPU by `render` (headless, tested); this module only turns
 //! them into textures and passes the numbers.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::Material2d;
 use map::Raster;
+use render::borders::{BorderProfile, BorderStyle, LineKind, SegmentGrid};
 use render::terrain;
 
 use crate::view::MapMode;
@@ -21,6 +23,8 @@ pub struct MapParams {
     pub water: Vec4,
     pub sun: Vec4,
     pub view: Vec4,
+    pub borders: Vec4,
+    pub lines: Vec4,
 }
 
 impl MapParams {
@@ -44,7 +48,21 @@ impl MapParams {
             ),
             sun: sun.extend(0.0),
             view: Vec4::new(mode_index(mode), fade, 0.0, 0.0),
+            borders: Vec4::ZERO,
+            lines: Vec4::ZERO,
         }
+    }
+
+    /// Turns the border lines on: their width, and the size of the segment grid they are read from.
+    pub fn set_borders(&mut self, style: &BorderStyle, grid: &SegmentGrid) {
+        self.borders = Vec4::new(style.width, grid.cell as f32, grid.columns as f32, grid.rows as f32);
+        self.lines.z = 1.0;
+    }
+
+    /// Opacity of the province and the state lines (they fade out as the camera rises).
+    pub fn set_line_opacity(&mut self, province: f32, state: f32) {
+        self.lines.x = province;
+        self.lines.y = state;
     }
 
     pub fn set_mode(&mut self, mode: MapMode) {
@@ -98,6 +116,18 @@ pub struct MapMaterial {
     #[texture(18)]
     #[sampler(19)]
     pub political: Handle<Image>,
+    /// Border segments, `[ax, ay, bx, by]` per segment (`render::borders::SegmentGrid`).
+    #[storage(20, read_only)]
+    pub segments: Handle<ShaderBuffer>,
+    /// Where each grid cell's entries start (one more value at the end).
+    #[storage(21, read_only)]
+    pub cell_offsets: Handle<ShaderBuffer>,
+    /// Per cell, `segment × 8 + line kind`.
+    #[storage(22, read_only)]
+    pub cell_entries: Handle<ShaderBuffer>,
+    /// Running sums of the border textures' profiles across the line ([`profile_texture`]).
+    #[texture(23, sample_type = "float", filterable = false)]
+    pub profiles: Handle<Image>,
 }
 
 /// Path of the shader embedded in the binary (`embedded_asset!` in `main.rs`).
@@ -189,6 +219,40 @@ pub fn mip_chain(levels: &[dds::Image], sampling: Sampling) -> Image {
     texture(size, data, TextureFormat::Rgba8Unorm, Some(sampling))
 }
 
+/// The border segment grid as the three storage buffers of [`MapMaterial`] (segments, cell offsets, cell entries).
+/// An empty list gets one zero value: a binding cannot be empty. The shader reads none of it unless the lines are
+/// turned on ([`MapParams::set_borders`]).
+pub fn grid_buffers(grid: Option<&SegmentGrid>) -> [ShaderBuffer; 3] {
+    let usage = RenderAssetUsages::RENDER_WORLD;
+    let (segments, offsets, entries) = match grid {
+        Some(g) => (g.segments.clone(), g.offsets.clone(), g.entries.clone()),
+        None => (Vec::new(), Vec::new(), Vec::new()),
+    };
+    let or_zero = |v: Vec<u32>| if v.is_empty() { vec![0] } else { v };
+    let segments = if segments.is_empty() { vec![[0.0f32; 4]] } else { segments };
+    [
+        ShaderBuffer::new(segments, usage),
+        ShaderBuffer::new(or_zero(offsets), usage),
+        ShaderBuffer::new(or_zero(entries), usage),
+    ]
+}
+
+/// The running sums of the border profiles (`BorderProfile::cumulative`), one row per line kind in the order of
+/// `LineKind::ALL`, as 32-bit floats read with `textureLoad`. Missing profiles are rows of zeros (no line).
+pub fn profile_texture(profiles: &[BorderProfile]) -> Image {
+    let width = render::borders::PROFILE_SAMPLES + 1;
+    let mut bytes = Vec::with_capacity(width * LineKind::ALL.len() * 16);
+    for row in 0..LineKind::ALL.len() {
+        let sums = profiles.get(row).map(BorderProfile::cumulative).unwrap_or_default();
+        for i in 0..width {
+            let value = sums.get(i).copied().unwrap_or([0.0; 4]);
+            bytes.extend(value.iter().flat_map(|v| v.to_le_bytes()));
+        }
+    }
+    let size = (u32::try_from(width).unwrap_or(1), LineKind::ALL.len() as u32);
+    texture(size, vec![bytes], TextureFormat::Rgba32Float, None)
+}
+
 /// A 1 × 1 stand-in for a layer that could not be loaded.
 pub fn placeholder(format: TextureFormat) -> Image {
     let bytes = match format {
@@ -228,5 +292,33 @@ mod tests {
         assert_eq!(tiles.data.as_deref(), Some(&[0, 1, 2, 0, 1, 2][..]));
         let empty = mip_chain(&[], Sampling::map(false));
         assert_eq!(empty.texture_descriptor.size.width, 1);
+    }
+
+    #[test]
+    fn border_inputs() {
+        let style = BorderStyle { width: 1.5, province_fade: (200.0, 300.0), state_fade: (400.0, 500.0) };
+        let grid = SegmentGrid::build(&[], (5632, 2048));
+        let mut p = MapParams::new((5632, 2048), &terrain::TerrainStyle::default(), MapMode::Overlay, 0.6);
+        assert_eq!(p.lines.z, 0.0, "lines off until set");
+        p.set_borders(&style, &grid);
+        p.set_line_opacity(0.25, 1.0);
+        assert_eq!(p.borders, Vec4::new(1.5, 8.0, 704.0, 256.0));
+        assert_eq!(p.lines, Vec4::new(0.25, 1.0, 1.0, 0.0));
+
+        let [segments, offsets, entries] = grid_buffers(Some(&grid));
+        assert_eq!(segments.buffer_size(), 16, "one zero segment stands in for none");
+        assert_eq!(offsets.buffer_size(), (704 * 256 + 1) * 4);
+        assert_eq!(entries.buffer_size(), 4);
+
+        let profile = BorderProfile { samples: vec![[0.0, 0.0, 0.0, 1.0]; render::borders::PROFILE_SAMPLES] };
+        let image = profile_texture(&[profile]);
+        assert_eq!(image.texture_descriptor.size.width, 257);
+        assert_eq!(image.texture_descriptor.size.height, 5);
+        let data = image.data.as_ref().map(Vec::len);
+        assert_eq!(data, Some(257 * 5 * 16));
+        // Last entry of the first row: alpha summed to 1.
+        let bytes = image.data.as_deref().unwrap_or_default();
+        let at = (256 * 16) + 12;
+        assert_eq!(f32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]), 1.0);
     }
 }

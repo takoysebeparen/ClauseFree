@@ -143,6 +143,17 @@ cities, units), `interface/` map-mode sprites.
    smooth), no snow, no rivers, no border lines, no tilted camera or day-night shading, no 3D objects.
 6. **Borders and map modes.** Border textures (`border_*`), widths from `00_graphics.lua`, gradient borders, the zoom
    at which the political colour fades in and out.
+   **Border lines, 2026-12-03** (`render::borders`, headless; drawn by `app/src/map.wgsl`). Facts, guesses and the
+   comparison in `CANON.md`, "Border lines". Province, state, country, sea and sea-region lines: chains of pixel
+   edges from junction to junction, smoothed, `BORDER_WIDTH` = 1.5 map pixels wide, coloured by the profile of the
+   game's border texture across the line and averaged over the screen pixel; province and state lines fade out as
+   the view widens (calibrated against oracle M1). The GPU reads the segments from a grid of 8-pixel cells (three
+   storage buffers); 35 786 lines, 823 539 segments, built in about 0.5 s (release). Compared with the original's
+   shots (`target/m6/borders/pair_*.png`) at `world`, `europe_x2`, `europe_x8` and `europe_max`: the line kinds,
+   widths and darkness look close (the assistant's comparison; the maintainer's review is pending); lines are smooth and meet at junctions; lines cross the east-west seam
+   without a break (checked at ×8). Not yet: impassable borders, demilitarised and strait markings, the selection
+   outline, shading of the lines. Not checked: a live zoom in the window (screenshots only); frame rate not
+   measured.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
 8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
    `CANON.md` as accepted.
@@ -151,8 +162,8 @@ Steps 1–2 are the slice for the first showable result (`ROADMAP.md`); 3 starts
 
 ## Open questions
 
-- ~~Does the map wrap horizontally?~~ Yes (oracle M1). Still open: the straight north-south line seen in the sea at
-  the seam.
+- ~~Does the map wrap horizontally?~~ Yes (oracle M1). ~~The straight north-south line seen in the sea at the
+  seam?~~ Sea and sea-region borders lying on the map's first column (step 6).
 - ~~How to set an exact camera height in the original?~~ Wheel steps from fully zoomed out (oracle M1). Open: the
   camera height and tilt each step corresponds to, so that our camera can be made the same rather than matched by
   eye.

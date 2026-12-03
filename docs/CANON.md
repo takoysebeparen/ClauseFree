@@ -1121,6 +1121,53 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - The DDS files are DXT1, DXT5 or uncompressed 32-bit BGRA, plus two cube maps (`reflection*.dds`); all others decode
   (`crates/dds/tests/decode.rs`).
 
+### Border lines
+- Status: facts from data files and a shipped shader file (read for facts only); several guesses, one calibrated
+  against the oracle M1 screenshots. Compared by eye at four zoom levels (2026-12-03), not by numbers.
+- Behaviour (facts):
+  - Borders are strips of `NGraphics.BORDER_WIDTH = 1.5` world units (= map pixels) drawn over the map and blended by
+    the texture's alpha (`gfx/FX/border.shader`: `src_alpha` / `inv_src_alpha`; the texture is read with the strip's
+    width as one texture axis, clamped, and its length times `BORDER_TILE = 0.4` (`constants.fxh`) as the other,
+    repeating; mip bias −0.5, at most mip level 4). The shader also applies the shadow, fog of war (`BORDER_FOW_
+    REMOVAL_FACTOR = 0.8`), distance fog, day-night shading and a pulsing selection colour.
+  - Textures `map/terrain/border_{country,state,province,sea,sea_region,impassable}_{0,1,2}.dds`. Measured on level 0
+    (1.20): across the strip they are constant along their length except `sea_region` (alpha varies by up to 13 / 255
+    at its edges) and `impassable` (a brown pattern). Province: black, alpha 179 / 255 over the middle 1/8 of the
+    width; state: black, alpha 114 over about 1/3; country: colour (24, 26, 43), alpha 207 over about 0.27 with
+    fainter fringes on both sides (not symmetric); sea: black, a soft peak of alpha 114; sea region: black, a soft
+    peak of alpha 219 over most of the width.
+  - `PROVINCE_BORDER_FADE_NEAR = 200`, `_FAR = 300`, `STATE_BORDER_FADE_NEAR = 400`, `_FAR = 500`
+    (`00_graphics.lua`, no comment on their unit).
+- Observed (oracle M1 shots, `target/m6/original/political_*`): province lines on land and at sea at `europe_x8` and
+  `europe_max`; at `europe_x2` no province or state lines on land, but thin dark lines between countries, faint
+  lines between sea provinces and darker ones between strategic regions at sea; fully zoomed out the sea lines are
+  still continuous, faint, about one screen pixel wide. No line along coasts at any zoom. The Rhineland's red
+  border (`BORDER_COLOR_DEMILITARIZED_*`) and dashed red strait crossings are drawn too (not by us yet).
+  The straight north-south line the original shows in the sea at the east-west seam is a border: sea and
+  sea-region borders lie exactly on the map's first column (`provinces.bmp`; counted in `render::borders::lines`).
+- Ours (`render::borders`, drawn by `app/src/map.wgsl`, own code):
+  - Line kinds (**guess** from the texture names and the shots): land against land by owner (country), state,
+    province; sea against sea by strategic region (sea region) or not (sea); coasts, lakes and impassable borders
+    get none (impassable: not drawn yet).
+  - Geometry (**ours**): chains of pixel edges between one pair of provinces, from junction to junction, through
+    the middles of the edges, smoothed 3 times with fixed ends. How the original builds and smooths its strips is
+    not known; its lines are smooth.
+  - The texture is reduced to its profile across the strip (mean over its length) and averaged over each screen
+    pixel, so a line thinner than a pixel stays continuous and faint (**ours**, chosen to match the far-zoom shots;
+    the original's mip bias and level limit are not copied). Which side of a line is which (the country texture is
+    not symmetric) is arbitrary. Composited in gamma space (**guess**, as for the country colours).
+  - All kinds have the width `BORDER_WIDTH` (**guess**: one width define for all).
+  - Province and state lines fade linearly (**guess**) between the fade heights, compared with **0.8 × the map
+    width in view** (**calibrated guess**, `app::view::BORDER_FADE_HEIGHT_PER_VIEW_PIXEL`): the heights cannot be
+    the camera height of the country colours (1.7 × width), which would hide province lines at `europe_x8`; the
+    shots bound the factor between 0.625 and 1.0. Sea, country and sea-region lines do not fade.
+- Differences still seen (pairs `target/m6/borders/pair_*.png`): the original's lines are shaded with the terrain
+  (shadow, night side); the demilitarised and strait markings, the selection outline and impassable borders are
+  missing; at the closest zoom our state lines read as broad grey bands (the texture's width), the original's
+  look narrower (cause not known).
+- Test: `render::borders` unit tests, `crates/render/tests/borders.rs` (synthetic maps; real map with `HOI4_DIR`:
+  35 786 lines, 823 539 segments on 1.20), `app::view` and `map_material` tests, oracle M1 by eye.
+
 ### Map camera, wrap-around and map modes (oracle M1)
 - Status: verified by observation (screenshots, game 1.20.1.0.0fd1, settings in `oracle/README.md`, M1)
 - Source: oracle scenario M1, 2026-12-02; shots in `target/m6/original/` (not committed)
@@ -1178,7 +1225,7 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - Water, unowned land and owners without a colour stay terrain.
 - Differences still seen (oracle M1 pairs, `target/m6/gpu/pair_overlay_*.png`): the original's colours look paler
   (much of Europe has snow on 1 January 1936, which we do not draw yet) and darker on the night side; its coasts
-  and country edges are smooth where ours follow the map pixels (stair steps at the closest zoom); no border lines,
-  names, rivers, 3D objects or tilted camera in ours yet.
+  and country edges are smooth where ours follow the map pixels (stair steps at the closest zoom); no names,
+  rivers, 3D objects or tilted camera in ours yet. Border lines: next entry.
 - Test: `render::overlay` unit tests (incl. `camera_fade`), `crates/render/tests/overlay.rs` (synthetic map; real
   map with `HOI4_DIR`), `app::view` tests, oracle M1 by eye.
