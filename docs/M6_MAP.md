@@ -158,9 +158,12 @@ cities, units), `interface/` map-mode sprites.
    the 1936 start) are outlined in red on their land borders with the shader's highlight rule and
    `BORDER_COLOR_DEMILITARIZED_*`; the outline matches the original's place and width, but our red is about half
    as bright (measured, not explained, `CANON.md`). Impassable borders (adjacency pairs, outlines of impassable
-   states) use `border_impassable`: a guess, no shot of the original shows one yet. Shots:
-   `target/m6/borders2/`. Next for borders: an oracle shot of an impassable border, of the Danish straits close
-   up and of the Rhineland at several zooms (pulse phase), then strait markings.
+   states) use `border_impassable`. Shots: `target/m6/borders2/`.
+   **Oracle M2, 2026-12-03** (`oracle/README.md`): impassable borders sit where ours do (adjacency pairs and the
+   outlines of impassable states; between two impassable states a country line), but the original's are thinner
+   and lighter with a tick pattern; demilitarised lines also run between adjacent demilitarised states, as ours;
+   the red pulses strongly (R about 161 to 230), ours is static and darker. Next for borders: strait crossings
+   (red dashes over the Danish straits), the pulse, the impassable pattern.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
 8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
    `CANON.md` as accepted.

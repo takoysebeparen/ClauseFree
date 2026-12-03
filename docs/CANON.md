@@ -1152,20 +1152,26 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   still continuous, faint, about one screen pixel wide. No line along coasts at any zoom. Demilitarised states
   are outlined in red on their land borders only (Rhineland at `europe_x8`; Danzig at `europe_x2`: red against
   Poland and Germany, none along its coast); at `europe_x8` the red band is about 10 screen pixels wide and its
-  middle measures (203–212, 72–80, 57–83). Dashed red strait crossings are drawn too (not by us yet). No shot
-  shows an impassable border.
+  middle measures (203–212, 72–80, 57–83). Dashed red strait crossings are drawn too (not by us yet).
+  Oracle M2 (2026-12-03, `target/m6/original2/`): the red pulses strongly. Seven shots of the same view 0.4 s
+  apart: the reddest pixel on one spot of the line goes from (168, 62, 51) to (230, 69, 47) and back, and the
+  number of clearly red pixels in a fixed area from 54 to 1289, so the band changes width as well as brightness.
+  Red lines are also drawn between two adjacent demilitarised states (Rhineland | Moselland | Baden, at 28 and
+  32 wheel steps). Impassable borders (Himalaya, Sahara, at 21 and 28 steps): a thin brown line with a cross
+  tick pattern, on the impassable adjacency pairs (Himalaya) and on the outline of impassable states (Algeria,
+  Libya); between two impassable states (Algeria | Libya) the ordinary dark country line is drawn.
   The straight north-south line the original shows in the sea at the east-west seam is a border: sea and
   sea-region borders lie exactly on the map's first column (`provinces.bmp`; counted in `render::borders::lines`).
 - Ours (`render::borders`, drawn by `app/src/map.wgsl`, own code):
   - Line kinds (**guess** from the texture names and the shots): land against land by owner (country), state,
     province; sea against sea by strategic region (sea region) or not (sea); coasts and lakes get none.
-  - Impassable (**guess**, not compared with the original): the borders of impassable adjacency pairs and the
-    outline of impassable states (against land that is not impassable) take the impassable texture instead of
-    their province, state or country line; the brown pattern along it is averaged away (profile, below).
+  - Impassable (where: **matches** oracle M2 by eye): the borders of impassable adjacency pairs and the outline of
+    impassable states (against land that is not impassable) take the impassable texture instead of their
+    province, state or country line; the brown pattern along it is averaged away (profile, below).
   - Demilitarised: land borders between a demilitarised state and any other state take the state or country line
     with the highlight above, without the pulse (the sine at 0); they do not fade with the camera (the shots show
     them at `europe_x2`, where state lines are gone). Two adjacent demilitarised states get the line between them
-    too (**guess**).
+    too (confirmed by oracle M2).
   - Geometry (**ours**): chains of pixel edges between one pair of provinces, from junction to junction, through
     the middles of the edges, smoothed 3 times with fixed ends. How the original builds and smooths its strips is
     not known; its lines are smooth.
@@ -1182,12 +1188,15 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   (shadow, night side); the strait markings and the selection outline are missing; at the closest zoom our state
   lines read as broad grey bands (the texture's width), the original's look narrower (cause not known). Our
   demilitarised red is about half as bright: (117, 31, 21) in the middle at `europe_x8` (`target/m6/borders2/`)
-  against the original's (203–212, 72–80, 57–83). Not explained; candidates: the pulse's phase in the shot, the
-  original's distance fog (its whole map is paler than ours), a blending step not known. Not tuned by hand.
+  against the original's (203–212, 72–80, 57–83); oracle M2 shows the original pulsing between about R 161 and
+  230, so ours (the pulse's mean, not animated) is darker than even its darkest phase. Not explained;
+  candidates: the original's distance fog (its whole map is paler than ours), a blending step not known. Not
+  tuned by hand. Impassable lines (`target/m6/borders3/pair_*.png`): ours are wider and darker, without the tick
+  pattern. Strait crossings are not drawn.
 - Test: `render::borders` unit tests (incl. the highlight), `crates/render/tests/borders.rs` (synthetic maps with
   impassable and demilitarised states; real map with `HOI4_DIR`: 35 786 lines, 823 539 segments on 1.20, of them
-  437 impassable and 66 demilitarised lines), `data` loader test, `app::view` and `map_material` tests, oracle M1
-  by eye and by pixel values.
+  437 impassable and 66 demilitarised lines), `data` loader test, `app::view` and `map_material` tests, oracles M1
+  and M2 by eye and by pixel values.
 
 ### Map camera, wrap-around and map modes (oracle M1)
 - Status: verified by observation (screenshots, game 1.20.1.0.0fd1, settings in `oracle/README.md`, M1)

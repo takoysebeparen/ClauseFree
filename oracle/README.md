@@ -49,6 +49,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 | M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **done 2026-12-02**: 8 shots in `target/m6/original/`; the map wraps; terrain map mode keeps the political colours (see below) |
+| M2 | Milestone M6: borders close up: demilitarised (pulse), Danish straits, impassable borders | **done 2026-12-03**: 19 shots in `target/m6/original2/` (see below) |
 | P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); **P1b run 2026-12-01**: 1936 to February 1944 (power cut), report in `docs/PROFILING.md`; 1944–1946 not measured |
 
 ### O2: `combat_analyzer` output
@@ -453,6 +454,36 @@ Pitfalls found on the way (kept here so the next run does not repeat them):
 
 Our matching views: `terrain_world`, `terrain_europe_x2`, `terrain_europe_x8` and the same for `political_*`
 (window 1600 × 900; `--scale 0.5` and `--scale 0.125` are 2 and 8 screen pixels per map pixel).
+
+### M2: borders close up (milestone M6)
+
+Purpose: check the border lines of `render::borders` where M1 shows none or too little: impassable borders, the
+demilitarised highlight (and its pulse), the strait crossings.
+
+**Done 2026-12-03** (same game, settings and start as M1; Germany, 1 January 1936, paused). Run by an assistant with
+`m1_window.ps1` plus the desktop app's computer-use tools, the maintainer at the computer.
+
+- Camera recipe, changed from M1: wheel 60 steps out at the window centre, 14 in, pointer parked below the window,
+  `goto_province <id>`, wait 8 s; then a **right click on open sea** clears the province selection (instead of
+  Escape, see pitfalls); then the remaining wheel steps at the window centre, no second `goto`. Shots with
+  `debug_nogui` on, taken by `wshot`. Repeating M1's `europe_x8` this way (`political_europe_x8_check.png`) gives
+  the same picture as M1's.
+- Shots (`target/m6/original2/`, wheel steps from fully out): Rhineland, province 563, at 28 (seven shots 0.4 s
+  apart: `political_rhine_x8*.png`, framed as M1's `europe_x8`; and `rhine_n28`) and 32 (`rhine_max`, four
+  shots); Danish straits, Fyn 3325, at 28 and 32; Himalaya, 1996, at 21 and 28; Sahara, 1043, at 21 and 28.
+  Matching ClauseFree shots and pairs: `target/m6/borders3/`. Results in `docs/CANON.md`, "Border lines".
+- Ours at `--scale 0.125` shows these places closer than the original at 28 steps (Denmark, North Africa): the
+  match between wheel steps and our scale was set on Europe at M1 and does not hold everywhere (the tilted camera).
+
+Pitfalls found on the way:
+
+- **Escape stops the assistant.** In the Claude desktop app, while computer use is active, an Escape key press
+  (even one sent by a script to the game) stops the assistant's turn. Two runs were cut off that way; the game
+  was found closed after the second. Do not send Escape; clear the selection with a right click on sea.
+- A right click on land opens the diplomacy window of that country and outlines it in green: right-click sea only.
+- `m1_window.ps1` types console commands by character and opens the console by scan code, so the keyboard layout
+  (Russian at the time) does not matter.
+- `corner_scrolling` was set to `no` for the run and restored from a copy afterwards, as in M1.
 
 ### P1: where the original spends its time (milestone M4.5)
 
