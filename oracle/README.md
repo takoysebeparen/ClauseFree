@@ -51,6 +51,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **done 2026-12-02**: 8 shots in `target/m6/original/`; the map wraps; terrain map mode keeps the political colours (see below) |
 | M2 | Milestone M6: borders close up: demilitarised (pulse), Danish straits, impassable borders | **done 2026-12-03**: 19 shots in `target/m6/original2/` (see below) |
 | M3 | Milestone M6: is the original's lighter red the bloom pass? Pulse timing | **done 2026-12-03**: 10 shots in `target/m6/original3/` (see below) |
+| M4 | Milestone M6: do the black border lines and the strait dashes blend in linear light too? | **done 2026-12-04**: 62 shots in `target/m6/original4/`; the lines fit linear light, the dashes are nearly opaque (see below) |
 | P1 | Milestone M4.5: does the original slow down as in-game time passes, and how many cores does it use? | **P1a done** (the game's own timers found; one month of 1936 in `docs/PROFILING.md`); **P1b run 2026-12-01**: 1936 to February 1944 (power cut), report in `docs/PROFILING.md`; 1944–1946 not measured |
 
 ### O2: `combat_analyzer` output
@@ -503,6 +504,42 @@ action for the right click on sea), the maintainer away.
   number of red pixels per shot fits `sin(2.5 × t)` with t in seconds (best rate 2.50 rad/s, 1 % of the
   variance left); the middle of one state line, frame by frame, fits the shader's formula blended in linear light.
 - Pitfall: the shots' times are those of the calls, not of the captures; only the spacing was used.
+
+### M4: plain border lines and strait dashes close up (milestone M6)
+
+Purpose: M3 found the demilitarised red blended in linear light. Do the plain (black) border lines and the strait
+dashes blend that way too? At 28 steps they were too thin to measure, so this run looks at them at the closest zoom,
+without rain or snow, over grounds of very different brightness.
+
+**Done 2026-12-04** (game 1.20.1.0.0fd1; Germany, 12:00 1 January 1936, paused). Run by an assistant with
+`m1_window.ps1` alone, the maintainer away.
+
+- Settings: `settings.txt` copied before and restored after (compared equal), with `corner_scrolling=no`,
+  `draw_bloom=no` and `draw_weather_effects=no` for the run. The window was **1920 × 1080 borderless**, not M1's
+  1600 × 900: the game now takes its window mode from `pdx_settings.txt` (`display_mode="borderless_fullscreen"`)
+  and rewrites the size in `settings.txt` at start, so editing that file has no effect. Window coordinates below are
+  for 1920 × 1080; the pointer was parked in the bottom-right corner (1919, 1079), as there is no room below the
+  window.
+- Start from the main menu by clicks: (960, 290) single player, (960, 420) "Начать игру", (828, 440) the 1936
+  scenario, (1108, 758) confirm, (1044, 876) select country (Germany was preselected), (1778, 1038) start. Each
+  screen was checked with `wshot` before the next click.
+- Console `nopausetext`, `debug_nogui`. Camera per view: wheel 60 out and 14 in at the centre (960, 540), pointer to
+  the corner, `goto_province <id>`, 8 s, a shot to pick a point of open sea, a right click there, 18 more steps at
+  the centre (32 in all), 4 s, then ten `wshot` calls back to back (two for Fyn), averaged per pixel because the
+  water moves (single frames differ by up to 130 levels on water).
+- Views (`target/m6/original4/`, not committed; `<view>_n32*.png`): `gerhol` (province 9281, the
+  German-Dutch border), `gerpol` (11343, Pomerania and the Baltic), `fyn` (3325, also at 30 steps), `messina` (4159,
+  also at 28), `bosph` (9833), `tsugaru` (9859; Japan lies on the night side at 12:00 in Europe).
+- Analysis: `python oracle/tools/line_blend_fit.py target/m6/original4` (numpy only; about 20 s). Results in
+  `docs/CANON.md`, "Border lines" and "Strait crossings".
+
+Pitfalls found on the way:
+
+- `draw_weather_effects=no` removes the rain and snow particles, not the white haze: soft white patches remain over
+  land and sea and lie **over** the lines (a red line fades inside one at the Bosphorus, province lines fade under
+  them in the Netherlands). Measure away from them.
+- Use a shot at 14 steps to pick the sea point for the right click: the view is centred on the province, so a fixed
+  point is not always sea.
 
 ### P1: where the original spends its time (milestone M4.5)
 

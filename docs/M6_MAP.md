@@ -175,6 +175,10 @@ cities, units), `interface/` map-mode sprites.
    demilitarised lines only. Our red now goes from about R 133 to 189 over the pulse; the original's band is still
    narrower. Shots: `target/m6/pulse/`. The pulse was checked in screenshots at three fixed times, not watched
    live in the window.
+   **Oracle M4, 2026-12-04** (`oracle/README.md`; `CANON.md`, "Border lines", "Strait crossings"): close up and
+   without rain or snow, the original's plain lines fit blending in linear light (ours still blend stored values,
+   so they are too dark over light ground), and its strait dashes are nearly opaque light red, unlike ours. Next for
+   borders: composite all strips in linear light; dashes of the measured colour and opacity.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
 8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
    `CANON.md` as accepted.
@@ -196,6 +200,8 @@ Steps 1–2 are the slice for the first showable result (`ROADMAP.md`); 3 starts
   than our closest (`MAX_MAGNIFICATION` = 16). M1's "`europe_max` is about our `--scale 0.0625`" is therefore too
   coarse; to be measured with the camera.
 - ~~Why the original's red overlays are much lighter than their textures and colours blended by alpha?~~ For the
-  demilitarised highlight: blending in linear light (oracle M3); not bloom. Open: whether all lines and the strait
-  dashes blend that way too (their measurements are not clean enough yet), and why the original's lines are
-  narrower than our model of their textures.
+  demilitarised highlight: blending in linear light (oracle M3); not bloom. ~~Do all lines and the strait dashes
+  blend that way?~~ The plain lines do (oracle M4); the strait dashes are nearly opaque light red whose colour does
+  not come from `strait.dds` as shipped (oracle M4; source not known). Open: why the original's lines are narrower
+  than our model of their textures at 28 steps; why its lines are darker still over dark ground (a tone curve over
+  the whole picture?); why the country line's core is opaque.

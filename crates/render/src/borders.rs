@@ -312,7 +312,8 @@ impl<'a> EdgeGraph<'a> {
         let east = (y > 0 && y < self.h).then_some((Edge::H(x, y), 1, 0));
         let south = (y < self.h).then_some((Edge::V(x, y), 0, 1));
         let west = (y > 0 && y < self.h).then_some((Edge::H((x + w - 1) % w, y), -1, 0));
-        let north = (y > 0).then_some((Edge::V(x, y - 1), 0, -1));
+        // Lazy: `y - 1` must not be evaluated on the top row.
+        let north = (y > 0).then(|| (Edge::V(x, y - 1), 0, -1));
         [east, south, west, north].into_iter().flatten().filter(|(e, _, _)| self.code(*e) != 0)
     }
 
