@@ -26,7 +26,8 @@
 //!   state's land borders with other states take the highlight.
 //! - The window draws the lines with the GPU from a grid of segments ([`SegmentGrid`]) and the textures' profiles
 //!   across the line ([`BorderProfile`]), box-filtered over the screen pixel so that a line narrower than a pixel
-//!   stays continuous and faint, as the original's sea lines do with the camera far away.
+//!   stays continuous and faint, as the original's sea lines do with the camera far away. Every kind is laid over
+//!   the map in linear light (measured: oracle M3 for the demilitarised highlight, oracle M4 for the plain lines).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -493,7 +494,7 @@ impl SegmentGrid {
 }
 
 /// A border texture reduced to its profile across the line: per sample, the mean over the texture's length of colour
-/// × alpha (r, g, b, 0..1) and alpha. The shipped border textures are (nearly) constant along their length, so the
+/// (in linear light) × alpha (r, g, b, 0..1) and alpha. The shipped border textures are (nearly) constant along their length, so the
 /// profile keeps what they show; the small variation along `border_sea_region` is lost.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BorderProfile {
@@ -510,10 +511,10 @@ impl BorderProfile {
     /// The profile of a texture with a highlight colour (RGBA, 0..1) laid over every texel as the original does
     /// ([`highlight_texel`]) at pulse `pulse` (the sine, −1..1); `None` gives the plain profile.
     ///
-    /// A highlighted profile is in **linear light**: the texels are decoded from sRGB before the highlight is added,
-    /// and the window lays it over the map in linear light (oracle M3, `docs/CANON.md`, "Border lines": blended
-    /// this way the original's demilitarised red is matched within a few levels, blended as stored values it is far
-    /// too dark). A plain profile keeps the stored values.
+    /// Every profile is in **linear light**: the texels are decoded from sRGB (before the highlight is added), and
+    /// the window lays the profile over the map in linear light (`docs/CANON.md`, "Border lines": oracle M3 matched
+    /// the original's demilitarised red this way, oracle M4 its plain lines; blended as stored values both are far
+    /// too dark).
     pub fn highlighted(image: &dds::Image, highlight: Option<[f32; 4]>, pulse: f64) -> BorderProfile {
         let (w, h) = (image.width.max(1) as usize, image.height as usize);
         let mut rows = Vec::with_capacity(h);
@@ -523,14 +524,11 @@ impl BorderProfile {
             let mut sum = [0f64; 4];
             for x in 0..w {
                 let p = image.pixels.get(y * w + x).copied().unwrap_or([0; 4]);
-                let texel = p.map(|v| f64::from(v) / 255.0);
+                let [tr, tg, tb, ta] = p.map(|v| f64::from(v) / 255.0);
+                let linear = [srgb_to_linear(tr), srgb_to_linear(tg), srgb_to_linear(tb), ta];
                 let [r, g, b, a] = match highlight {
-                    Some(colour) => {
-                        let [tr, tg, tb, ta] = texel;
-                        let linear = [srgb_to_linear(tr), srgb_to_linear(tg), srgb_to_linear(tb), ta];
-                        highlight_texel(linear, colour.map(f64::from), across, pulse)
-                    }
-                    None => texel,
+                    Some(colour) => highlight_texel(linear, colour.map(f64::from), across, pulse),
+                    None => linear,
                 };
                 for (c, v) in [r, g, b].into_iter().enumerate() {
                     sum[c] += v * a;
@@ -821,5 +819,17 @@ mod tests {
         assert!((total[3] - 0.3).abs() < 1e-6, "mean alpha (1 + 0.2) / 4");
         assert!((total[0] - 0.05).abs() < 1e-6);
         assert!((sums[PROFILE_SAMPLES / 2][3] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn plain_profiles_are_in_linear_light() {
+        // A mid grey at alpha 102 (0.4): its colour is decoded from sRGB, then multiplied by the alpha.
+        let profile =
+            BorderProfile::from_image(&dds::Image { width: 1, height: 1, pixels: vec![[188, 188, 188, 102]] });
+        let expected = srgb_to_linear(188.0 / 255.0) * 0.4;
+        for c in 0..3 {
+            assert!((f64::from(profile.samples[0][c]) - expected).abs() < 1e-6, "{:?}", profile.samples[0]);
+        }
+        assert!((profile.samples[0][3] - 0.4).abs() < 1e-6);
     }
 }

@@ -1218,8 +1218,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - The texture is reduced to its profile across the strip (mean over its length) and averaged over each screen
     pixel, so a line thinner than a pixel stays continuous and faint (**ours**, chosen to match the far-zoom shots;
     the original's mip bias and level limit are not copied). Which side of a line is which (the country texture is
-    not symmetric) is arbitrary. Composited in gamma space (**guess**, as for the country colours; oracle M4
-    measured linear light for the original's plain lines, not yet changed here).
+    not symmetric) is arbitrary. Every kind is composited in linear light (**measured**, oracle M4; since
+    2026-12-04): texels decoded with the sRGB curve, the map's value decoded, blended, encoded again.
   - All kinds have the width `BORDER_WIDTH` (**guess**: one width define for all).
   - Province and state lines fade linearly (**guess**) between the fade heights, compared with **0.8 × the map
     width in view** (**calibrated guess**, `app::view::BORDER_FADE_HEIGHT_PER_VIEW_PIXEL`): the heights cannot be
@@ -1237,10 +1237,12 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   After oracle M3 (`target/m6/pulse/`): our red at `--focus 563 --scale 0.125` goes from (133, 72, 52) to
   (189, 69, 39) over the pulse (before: (90, 51, 39) to (149, 36, 22)), as the measured blending predicts over our
   lighter ground; our red band is still wider and softer than the original's (same as the black lines' width
-  difference above, cause not known). The plain lines blend in linear light too (**measured**, oracle M4, above), so
-  ours, blended as stored values, are too dark over light ground; not yet changed. Still open: the original's
-  extra darkening over dark ground, the opaque country core, and why its lines are narrower than our model of their
-  textures at 28 steps. The strait dashes: "Strait crossings".
+  difference above, cause not known). The plain lines blend in linear light too (**measured**, oracle M4, above);
+  ours do so since 2026-12-04 (`target/m6/lines5/`, our closest zoom: a province line lets through about 0.35 of
+  the ground's light, the original's at 32 steps 0.21 to 0.30 (the fit above, R to B); ours is about 3 screen
+  pixels wide there, so its edge pixels are partly ground). Still open: the original's extra darkening over dark
+  ground, the opaque country core, and why its lines are narrower than our model of their textures at 28 steps.
+  The strait dashes: "Strait crossings".
 - Test: `render::borders` unit tests (incl. the highlight, the pulse clock and steps, the sRGB curve),
   `crates/render/tests/borders.rs` (pulse profiles on the real textures; synthetic maps with
   impassable and demilitarised states; real map with `HOI4_DIR`: 35 786 lines, 823 539 segments on 1.20, of them
@@ -1282,12 +1284,18 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - Quad 3 map pixels wide, the texture repeated a whole number of times (the length over 1.8 map pixels, rounded,
     at least once): **calibrated** on `europe_x8` with about 5.6 screen pixels per map pixel at Denmark (our
     `--scale 0.125` shows Denmark about 1.43 times larger than the original at 28 steps).
-  - Composited like the border lines (gamma values, by the texture's alpha), without the distance fog.
-- Differences still seen (`target/m6/borders4/`): our dashes are dark red and half transparent, the original's
-  light red and nearly opaque (oracle M4, colours above); the perspective of the original turns them into
-  parallelograms.
-- Test: `render::straits` unit test, `crates/render/tests/straits.rs` (synthetic map incl. the seam and the row
-  flip; real map with `HOI4_DIR`), oracles M1 and M2 by eye.
+  - Look (**calibrated guess**, oracle M4, since 2026-12-04; `render::straits::styled_texture`): only the
+    texture's shape is kept; every texel takes the colour (148, 72, 99) and its alpha is scaled so that the
+    texture's most opaque texel (191) becomes 0.85. Both numbers come from nine day-time dashes: 0.85 from how
+    little a dash follows the water under it, the colour as the one that, blended in linear light at 0.85 over each
+    dash's water, gives the measured dash (averaged; the nine differ by 6 to 10 levels, lighter in lighter places).
+    The original's colour follows day and night; ours does not (no day-night yet). Composited in linear light,
+    without the distance fog.
+- Differences still seen (`target/m6/lines5/`): before 2026-12-04 our dashes were dark red and half transparent
+  (`target/m6/borders4/`); now (138, 70, 97) over our darker water, where the original measures (136–155, 68–98,
+  96–128) over lighter water. The perspective of the original turns them into parallelograms.
+- Test: `render::straits` unit tests (incl. the recoloured texture), `crates/render/tests/straits.rs` (synthetic
+  map incl. the seam and the row flip; real map with `HOI4_DIR`), oracles M1 and M2 by eye, M4 by pixel values.
 
 ### Map camera, wrap-around and map modes (oracle M1)
 - Status: verified by observation (screenshots, game 1.20.1.0.0fd1, settings in `oracle/README.md`, M1)

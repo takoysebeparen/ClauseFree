@@ -177,8 +177,11 @@ cities, units), `interface/` map-mode sprites.
    live in the window.
    **Oracle M4, 2026-12-04** (`oracle/README.md`; `CANON.md`, "Border lines", "Strait crossings"): close up and
    without rain or snow, the original's plain lines fit blending in linear light (ours still blend stored values,
-   so they are too dark over light ground), and its strait dashes are nearly opaque light red, unlike ours. Next for
-   borders: composite all strips in linear light; dashes of the measured colour and opacity.
+   so they are too dark over light ground), and its strait dashes are nearly opaque light red, unlike ours.
+   **Linear-light lines and measured dashes, 2026-12-04**: every border kind is now composited in linear light, and
+   the strait dashes keep the texture's shape in the measured colour (148, 72, 99) at opacity 0.85 (calibrated
+   guesses, `CANON.md`). Shots: `target/m6/lines5/` (pairs with oracle M4). Checked in screenshots, not watched
+   live.
 7. **Map objects.** Trees and cities (meshes in `gfx/`), map names, railways and supply, weather, fog of war.
 8. **Parity pass.** Every reference pair from step 3 reviewed by the maintainer; differences fixed or recorded in
    `CANON.md` as accepted.

@@ -163,8 +163,8 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
 // Draws the border lines over `colour` (gamma values) at map position `pos` (wrapped), where one screen pixel covers
 // `footprint` map pixels. For each line kind the nearest segment within reach decides the signed distance from the
 // line; the profile of that kind is averaged over the screen pixel across the line (so a line thinner than a pixel
-// stays continuous and faint) and laid over the colour by its alpha. The highlighted kinds' profiles are in linear
-// light and are laid over in linear light (oracle M3); the others over the stored values.
+// stays continuous and faint) and laid over the colour by its alpha. The profiles are in linear light and are laid
+// over in linear light (oracle M3 for the demilitarised highlight, oracle M4 for the plain lines).
 fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
     let width = params.borders.x;
     let map_width = params.map.x;
@@ -209,7 +209,9 @@ fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
         }
     }
 
-    var c = colour;
+    // Composited in linear light; a pixel no line touches keeps its value exactly.
+    var lit = srgb_decode(colour);
+    var touched = false;
     for (var kind = 0u; kind < LINE_KINDS; kind++) {
         let d = nearest[kind];
         if abs(d) >= reach {
@@ -228,18 +230,16 @@ fn draw_lines(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
         let v0 = 0.5 + (d - 0.5 * footprint) / width;
         let v1 = 0.5 + (d + 0.5 * footprint) / width;
         let mean = profile_mean(kind, v0, v1, width / footprint);
-        if kind >= FIRST_HIGHLIGHTED {
-            c = srgb_encode(srgb_decode(c) * (1.0 - mean.a * opacity) + mean.rgb * opacity);
-        } else {
-            c = c * (1.0 - mean.a * opacity) + mean.rgb * opacity;
-        }
+        lit = lit * (1.0 - mean.a * opacity) + mean.rgb * opacity;
+        touched = true;
     }
-    return c;
+    return select(colour, srgb_encode(lit), touched);
 }
 
 // Draws the sea crossings (render::straits) over `colour` (gamma values) at map position `pos` (wrapped): each is a
 // quad of `params.straits.x` map pixels across, with the crossing texture repeated a whole number of times along it
-// and laid over the colour by the texture's alpha.
+// and laid over the colour by the texture's alpha in linear light. The texture is already recoloured to the measured
+// colour and opacity (render::straits::styled_texture).
 fn draw_straits(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> {
     let width = params.straits.x;
     let count = u32(params.straits.y);
@@ -267,7 +267,9 @@ fn draw_straits(colour: vec3<f32>, pos: vec2<f32>, footprint: f32) -> vec3<f32> 
         let uv = vec2(0.5 + across / width, t * repeats);
         let grad = vec2(footprint / width, footprint * repeats / len);
         let texel = textureSampleGrad(strait_texture, strait_sampler, uv, vec2(grad.x, 0.0), vec2(0.0, grad.y));
-        c = mix(c, texel.rgb, texel.a);
+        if texel.a > 0.0 {
+            c = srgb_encode(mix(srgb_decode(c), srgb_decode(texel.rgb), texel.a));
+        }
     }
     return c;
 }

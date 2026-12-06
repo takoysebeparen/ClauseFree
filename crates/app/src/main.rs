@@ -141,10 +141,10 @@ fn load_border_layers(game: &Game) -> Result<BorderLayers, String> {
     eprintln!("borders: {} lines, {} segments", lines.len(), grid.segments.len());
     let straits = match render::straits::load_texture(&game.vfs) {
         Ok(texture) => {
-            let (placed, unplaced) =
-                render::straits::straits(&game.map, &game.layout, &game.db, &render::straits::StraitStyle::default());
+            let strait_style = render::straits::StraitStyle::default();
+            let (placed, unplaced) = render::straits::straits(&game.map, &game.layout, &game.db, &strait_style);
             eprintln!("straits: {} crossings, {} not placed", placed.len(), unplaced.len());
-            Some((render::straits::gpu_data(&placed), texture))
+            Some((render::straits::gpu_data(&placed), render::straits::styled_texture(&texture, &strait_style)))
         }
         Err(e) => {
             eprintln!("warning: sea crossings unavailable: {e}");

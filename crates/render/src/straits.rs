@@ -16,6 +16,9 @@
 //! - The quad is [`StraitStyle::width`] map pixels wide and holds a whole number of texture repeats, the number
 //!   nearest to its length over [`StraitStyle::period`] (at least one): the oracle M2 shots show 2 or 4 dashes,
 //!   never an odd count. Both numbers are calibrated on those shots, not read from a file.
+//! - The dashes are drawn in the colour and at the opacity measured on the original (oracle M4: nearly opaque light
+//!   red, not the texture's dark red), keeping only the texture's shape ([`styled_texture`]), and laid over the map
+//!   in linear light. Where the original's colour comes from is not known.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -36,24 +39,54 @@ pub type Crossing = (ProvinceId, ProvinceId, Option<[i32; 2]>, Option<[i32; 2]>)
 /// Texture of the crossing (detail level 0 has the mip chain).
 pub const STRAIT_TEXTURE: &str = "map/terrain/strait.dds";
 
-/// Size of the drawn crossing in map pixels.
+/// Size and look of the drawn crossing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StraitStyle {
-    /// Width of the quad across the crossing (the texture's full width).
+    /// Width of the quad across the crossing (the texture's full width), map pixels.
     pub width: f32,
-    /// Length of one texture repeat (two dashes) along the crossing.
+    /// Length of one texture repeat (two dashes) along the crossing, map pixels.
     pub period: f32,
+    /// Colour of a dash, sRGB stored values.
+    pub colour: [u8; 3],
+    /// Opacity of a dash where the texture is most opaque.
+    pub opacity: f32,
 }
 
 impl Default for StraitStyle {
-    /// **Calibrated guess** (oracle M1 `political_europe_x8.png`, Danish straits, about 5.6 screen pixels per map
-    /// pixel there by comparison with our `--scale 0.125` view): a dash 3 screen pixels across (0.55 map pixels)
-    /// and two dashes with their gaps 10 screen pixels long (1.8 map pixels). The dash is the middle 12 of the
-    /// texture's 64 columns, so the quad is about 3 map pixels wide. The closest-zoom shot of oracle M2 gives the
+    /// **Calibrated guesses.** Size (oracle M1 `political_europe_x8.png`, Danish straits, about 5.6 screen pixels
+    /// per map pixel there by comparison with our `--scale 0.125` view): a dash 3 screen pixels across (0.55 map
+    /// pixels) and two dashes with their gaps 10 screen pixels long (1.8 map pixels). The dash is the middle 12 of
+    /// the texture's 64 columns, so the quad is about 3 map pixels wide. The closest-zoom shot of oracle M2 gives the
     /// same sizes at about 5 times the magnification.
+    ///
+    /// Look (oracle M4, nine dashes by day at 32 wheel steps): the water under a dash showing through by about 0.15
+    /// (a dash changes by 1 to 2 levels where the water changes by 14), so an opacity of 0.85; the colour that,
+    /// blended in linear light at that opacity over each dash's water, gives the measured dash, averaged over the
+    /// nine: (148, 72, 99), spread about 6 to 10 levels.
     fn default() -> Self {
-        StraitStyle { width: 3.0, period: 1.8 }
+        StraitStyle { width: 3.0, period: 1.8, colour: [148, 72, 99], opacity: 0.85 }
     }
+}
+
+/// The crossing texture's mip levels recoloured for drawing: every texel takes `style.colour`, and its alpha is
+/// scaled so that the most opaque texel of level 0 gets `style.opacity` (clamped to 1). Only the texture's shape
+/// (where its dashes are, and their soft edges) is kept.
+pub fn styled_texture(levels: &[dds::Image], style: &StraitStyle) -> Vec<dds::Image> {
+    let peak = levels.first().and_then(|l| l.pixels.iter().map(|p| p[3]).max()).unwrap_or(0);
+    let scale = if peak == 0 { 0.0 } else { style.opacity.clamp(0.0, 1.0) / (f32::from(peak) / 255.0) };
+    let [r, g, b] = style.colour;
+    levels
+        .iter()
+        .map(|level| dds::Image {
+            width: level.width,
+            height: level.height,
+            pixels: level
+                .pixels
+                .iter()
+                .map(|p| [r, g, b, (f32::from(p[3]) * scale).round().clamp(0.0, 255.0) as u8])
+                .collect(),
+        })
+        .collect()
 }
 
 /// One crossing: the middle of the two end pixels in map pixels (x east, y south from the top-left corner; `b.x` may
@@ -241,5 +274,21 @@ mod tests {
         assert_eq!(closest_pair(&a, &b, 10), Some(((0, 5), (9, 5))));
         assert_eq!(closest_pair(&a, &b, 100), Some(((3, 5), (6, 9))));
         assert_eq!(closest_pair(&a, &[], 10), None);
+    }
+
+    #[test]
+    fn styled_texture_keeps_the_shape() {
+        let level0 = dds::Image { width: 3, height: 1, pixels: vec![[49, 4, 8, 191], [0, 0, 0, 0], [49, 4, 8, 128]] };
+        let level1 = dds::Image { width: 1, height: 1, pixels: vec![[20, 2, 3, 96]] };
+        let style = StraitStyle { colour: [148, 72, 99], opacity: 0.85, ..StraitStyle::default() };
+        let out = styled_texture(&[level0, level1], &style);
+        assert_eq!(out.len(), 2);
+        // 191 -> 0.85 × 255 = 216.75; 128 -> 128 × 216.75 / 191 = 145.3; 96 -> 108.9.
+        assert_eq!(out[0].pixels, vec![[148, 72, 99, 217], [148, 72, 99, 0], [148, 72, 99, 145]]);
+        assert_eq!(out[1].pixels, vec![[148, 72, 99, 109]]);
+        // An empty texture stays transparent.
+        let empty = styled_texture(&[dds::Image { width: 1, height: 1, pixels: vec![[1, 2, 3, 0]] }], &style);
+        assert_eq!(empty[0].pixels, vec![[148, 72, 99, 0]]);
+        assert!(styled_texture(&[], &style).is_empty());
     }
 }

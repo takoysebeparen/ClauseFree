@@ -44,7 +44,7 @@ fn sample() -> (ProvinceMap, PoliticalLayout) {
 #[test]
 fn crossings_between_the_closest_coasts_or_given_points() {
     let (map, layout) = sample();
-    let style = StraitStyle { width: 9.0, period: 3.0 };
+    let style = StraitStyle { width: 9.0, period: 3.0, ..StraitStyle::default() };
     let pairs = [
         (ProvinceId(1), ProvinceId(2), None, None),
         // Rows counted from the bottom: y = 2 is the top row here.
