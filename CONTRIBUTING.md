@@ -12,6 +12,13 @@ ClauseFree reimplements an engine. To stay on the right side of copyright and li
 - **Forbidden:** decompiled or disassembled code of the game or of the Clausewitz engine; leaked source code; any
   code or text copied from them; contributions derived from such material. If you have seen leaked or decompiled
   source code, do not contribute to the subsystem it concerns.
+- **Also forbidden: tools built by reverse-engineering the game executable.** This covers DLL plugins, hook
+  libraries, memory patchers, trainers and similar tools that hook or patch `hoi4.exe` (for example
+  *HOI4-Perf-Accelerator*, which loads as `version.dll`). Their source code, repositories, issues, discussions and
+  write-ups carry knowledge taken from the disassembled engine: function names and roles, struct layouts, byte
+  patterns, internal algorithms. Do not read or cite any of it. Such a tool's public user-facing description may be
+  read only for what is plainly observable in the game itself (for example "the game freezes during peace
+  conferences"), and every such fact must still be measured on the real game before we rely on it.
 - **Shipped shader files** (`gfx/FX/*.shader`, `*.fxh`) are readable text in your copy, but they are Paradox's code.
   Read them **for facts only** (which textures are used, what a channel means, a numeric parameter) and record each
   fact in `docs/CANON.md` with its file. Never copy or translate their code or structure; write shaders from scratch

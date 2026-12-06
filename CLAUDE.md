@@ -18,7 +18,8 @@ language (Russian) when talking to them. **Code, comments, logs, commit messages
 3. **Deterministic simulation:** fixed-point only, defined iteration order, seeded RNG, no wall-clock, no `HashMap`
    iteration influencing results, headless (no Bevy in `sim`).
 4. **Respect the layers** in `docs/ARCHITECTURE.md`. No upward dependencies.
-5. **Clean room:** never read, request or reproduce decompiled/leaked Clausewitz or game code. Black-box observation only.
+5. **Clean room:** never read, request or reproduce decompiled/leaked Clausewitz or game code, nor the source of tools
+   that hook or patch `hoi4.exe` (see `CONTRIBUTING.md`). Black-box observation only.
 6. **Do not help circumvent DLC/licence checks.** Reading whatever files are installed is fine.
 7. **No panics on game/mod data.** No `unwrap`/`expect` on external data. Return typed errors.
 8. **Tests are not proof of canon.** A passing test only shows code matches our intent. Canon is proven by oracle
