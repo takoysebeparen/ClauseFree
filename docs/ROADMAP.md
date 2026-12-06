@@ -22,12 +22,26 @@ Speed is never claimed before it is measured. That is why M4.5 exists.
 | M4 | First oracle-verified system | Land combat reproduces measured results from the original within documented tolerances. Establishes the oracle workflow. **(in progress: plan in `docs/M4_LAND_COMBAT.md`, scenarios in `oracle/`)** |
 | M4.5 | Profile the original | A written report of where the original spends its time and what grows with in-game time (per system, early game vs. late game, per-core load), measured as a black box (frame/tick timings, process counters; no disassembly). Lists the top causes and which ones our architecture avoids by design. **(done 2026-12-01: report in `docs/PROFILING.md`, 1936 to early 1944 measured per year, per system and per thread, with the top causes; 1944–1946 and a second run not measured)** |
 | M5 | Script VM | Triggers/effects/modifiers/scopes execute; events and on-actions run; coverage tracked against `documentation/`. |
-| M6 | Map parity | Map rendering visually matches the original at all zoom levels. **(in progress: plan in `docs/M6_MAP.md`; steps 1–2 done: crate `map`, flat political map in a window; step 4
-done: crate `dds`; step 5 first version: terrain view)** |
+| M6 | Map parity | Map rendering visually matches the original at all zoom levels. **(paused 2026-12-06 at "good enough for the slice", see "Current priority": plan in `docs/M6_MAP.md`; steps 1–2 done: crate `map`, flat political map in a window; step 4
+done: crate `dds`; step 5 first version: terrain view; step 6 border lines, strait crossings and the demilitarised pulse done; the remaining polish is listed there under "Deferred")** |
 | M7 | UI from data | `.gui`/`.gfx` interpreter drives the real interface; hand-written windows removed. |
 | M8 | Playable slice | A 1936 start where the player can move units, fight, produce and research, faster than the original on the same machine. |
 | M9 | Saves & multiplayer | Command-log replays, snapshots, deterministic lockstep. |
 | M10 | Mods | Load order, `replace_path`, popular mods start. |
+
+## Current priority (decided 2026-12-06)
+
+**Playable slice first, polish later.** The map is good enough to play on, so M6 is paused and the work goes to M8:
+
+1. Land combat (M4): accuracy tuning was closed after O4 (2026-12-01, `docs/CANON.md`); wire the existing combat
+   into the slice rather than tune it further.
+2. Movement of units, production and research, each checked against the oracle to a documented tolerance.
+3. Only the parts of M5 (script) the slice needs.
+4. A minimal interface (not M7).
+5. The benchmark: the same scenario over a long span of in-game time, ours against the original on the same machine.
+
+Visual polish (the rest of M6, see `docs/M6_MAP.md`, "Deferred") resumes once the skeleton plays. Known differences
+stay recorded; nothing is invented to save time.
 
 ## Suggested order for a first showable result
 

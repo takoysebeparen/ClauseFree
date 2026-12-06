@@ -27,6 +27,16 @@ language (Russian) when talking to them. **Code, comments, logs, commit messages
 9. **Do not claim things work if you only compiled them.** Say what was verified and what was not (for example: "not
    checked visually").
 
+## Current priority: playable slice first (decided 2026-12-06)
+
+The maintainer decided: **build the playable skeleton first, polish later.** Work goes to the shortest path to M8
+(`docs/ROADMAP.md`, "Current priority"): wire the existing land combat into it, then movement, production and
+research, only the parts of M5 the slice needs, a minimal interface and the speed benchmark. Visual polish (the rest of M6: impassable
+tick pattern, smooth coasts, snow and fog, day-night, zoom steps, map objects) waits until the skeleton plays.
+Do not start polish work unless the maintainer asks for it. "Later" is not "never": record each known difference
+in the milestone's doc, and the truth rules above still apply in full: a slice built on invented numbers is not
+the goal.
+
 ## Workflow
 
 - The game path comes from the `HOI4_DIR` environment variable. Never hardcode a path. Tests that need the game skip

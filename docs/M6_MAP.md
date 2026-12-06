@@ -188,6 +188,21 @@ cities, units), `interface/` map-mode sprites.
 
 Steps 1–2 are the slice for the first showable result (`ROADMAP.md`); 3 starts as soon as 2 can make a screenshot.
 
+## Deferred (paused 2026-12-06)
+
+The maintainer decided to build the playable slice (M8) first and polish the map afterwards (`ROADMAP.md`,
+"Current priority"). The map is good enough to play on. These items wait until the skeleton plays; each is a known
+difference from the original, not a closed question:
+
+- Impassable borders: the original's are thinner and lighter with a tick pattern (oracle M2); ours are plain.
+- Smooth coasts and country edges at close zoom (ours are blocky when magnified).
+- Snow, mud, fog and haze; the night side and day-night (the strait dash colour follows it).
+- Camera: the zoom per wheel step; our closest zoom is farther than the original's.
+- Line colour: the remaining darkening over dark ground (tone curve?), the opaque core of the country line, the
+  narrower lines at 28 steps, the source of the strait dash colour (open questions below).
+- Step 7 (map objects) and step 8 (parity pass with the maintainer's review).
+- Not checked live in the window: zoom fade, the pulse, dragging across the seam; frame rate not measured.
+
 ## Open questions
 
 - ~~Does the map wrap horizontally?~~ Yes (oracle M1). ~~The straight north-south line seen in the sea at the
