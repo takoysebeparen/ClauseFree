@@ -19,16 +19,19 @@ recorded in `CANON.md`.
 3. **Next, in this order:**
    1. orders of battle chosen by script (`if = { limit = { has_dlc = ... } set_oob = ... }`): **done 2026-12-07**
       (`CountryHistory::start_oob`, DLC names from the `.dlc` descriptors); 1322 divisions instead of 634;
-   2. technologies and No Step Back tank designs set inside the same `if` blocks (`set_technology`,
-      `create_equipment_variant`): without them 89 divisions, most tank divisions of the majors among them, are left
-      out;
-   3. organisation lost while moving and regained at rest (defines `HOURLY_ORG_MOVEMENT_IMPACT`, `INFRA_ORG_IMPACT`,
+   2. technologies set inside the same `if` blocks: **done 2026-12-07** (`CountryHistory::start`); 1348 divisions,
+      73 left out;
+   3. equipment designs (`create_equipment_variant` with modules and upgrades): needed by 40 tank divisions of the
+      majors. Module arithmetic is unmeasured (`CANON.md`, "Equipment modules"), so this needs the wiki's rules as a
+      hypothesis and an oracle on the tank designer screen (like O3 for divisions), and a rule for which design a
+      starting division carries;
+   4. organisation lost while moving and regained at rest (defines `HOURLY_ORG_MOVEMENT_IMPACT`, `INFRA_ORG_IMPACT`,
       sub-unit `default_morale`; wiki "Organization" to read first). Without regain a beaten division stays at 0
       organisation for good;
-   4. oracle O5: how long an infantry division takes to cross known provinces (plains, forest, a diagonal, low
+   5. oracle O5: how long an infantry division takes to cross known provinces (plains, forest, a diagonal, low
       infrastructure, an attack), to test the movement guesses and the unknown `LAND_SPEED_MODIFIER`;
-   5. state control following province control, so that the political map shows conquests;
-   6. production and research (step 2 of "Current priority" in `ROADMAP.md`), then the minimal interface and the
+   6. state control following province control, so that the political map shows conquests;
+   7. production and research (step 2 of "Current priority" in `ROADMAP.md`), then the minimal interface and the
       benchmark.
 
 ## How to see it
@@ -50,11 +53,11 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
 - Battles: one pair of divisions fights at a time; no width, reserves, targeting, combat tactics, rivers, forts,
   entrenchment, planning, air or supply. Divisions that cannot retreat are destroyed.
 - Divisions: stats without technology, doctrine or country modifiers, so battles between small 1936 divisions are
-  slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 99 divisions are left out
-  (`World::from_database_reported`), most of them tank divisions (above).
+  slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 73 divisions are left out
+  (`World::from_database_reported`), 40 of them tank divisions waiting for designs (above).
 - Movement: no organisation loss or regain, rivers, supply, weather, attrition, strategic redeployment, naval
   transport, military access or allies; the speed scale is unmeasured.
 - Wars have no goals, sides or peace; any command issuer may order any division.
 - The political map still colours states by their starting controller.
-- Speed of the code itself: finding the divisions in a province scans every division (fine for 1322; an index by
+- Speed of the code itself: finding the divisions in a province scans every division (fine for 1348; an index by
   province comes with the benchmark).

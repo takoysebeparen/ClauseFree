@@ -10,20 +10,23 @@
 //! and is therefore a guess recorded in `docs/CANON.md`, "Divisions at the start":
 //!
 //! - which equipment fills each needed archetype: the newest (`year`, then name) equipment that the country's
-//!   starting technologies enable without a condition;
+//!   starting technologies (also those set inside the same DLC `if` blocks) enable without a condition. Equipment
+//!   with module slots (the tank chassis of No Step Back, planes, ships) is a frame whose stats come from the modules
+//!   of a design (`create_equipment_variant`); designs and module arithmetic are not modelled yet, so it is never
+//!   chosen, and divisions that need it are left out with that reason rather than built from a bare frame;
 //! - a division's equipment share: its own `start_equipment_factor`, else the file's, else full;
 //! - divisions start at full strength (manpower) and full organisation.
 //!
 //! Technology, doctrine and country modifiers are not applied to the stats (they need the script layer, M5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use common::Fixed;
 use data::provinces::{ProvinceId, ProvinceKind};
 use data::{Database, Tag};
 
-use crate::division::{BattalionStats, DivisionStats, EquipmentChoice, division};
+use crate::division::{BattalionStats, DivisionError, DivisionStats, EquipmentChoice, division};
 use crate::hash::{StateHash, StateHasher};
 use crate::movement::Movement;
 
@@ -106,14 +109,27 @@ pub struct StartArmy {
     pub issues: Vec<ArmyIssue>,
 }
 
+/// The equipment a country's divisions start with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartEquipment {
+    pub choice: EquipmentChoice,
+    /// Archetypes enabled only by equipment with module slots, which needs a design (not modelled yet).
+    pub needs_design: BTreeSet<String>,
+}
+
 /// The equipment a country's divisions start with: for each archetype, the newest equipment (highest `year`, then
-/// highest name) that one of the country's starting technologies enables without a condition. **Guess**, see the
-/// module documentation.
-pub fn start_equipment(db: &Database, country: Tag) -> EquipmentChoice {
+/// highest name) without module slots that one of the starting `technologies` (as run by
+/// [`data::country_history::CountryHistory::start`]; a later entry for a technology wins) enables without a
+/// condition. **Guess**, see the module documentation.
+pub fn start_equipment(db: &Database, technologies: &[(String, Fixed)]) -> StartEquipment {
     let mut newest: BTreeMap<String, (Fixed, String)> = BTreeMap::new();
-    let Some(history) = db.country_history.get(country) else { return EquipmentChoice::new() };
-    for (tech, level) in &history.technologies {
-        if *level <= Fixed::ZERO {
+    let mut modular: BTreeSet<String> = BTreeSet::new();
+    let mut levels: BTreeMap<&str, Fixed> = BTreeMap::new();
+    for (tech, level) in technologies {
+        levels.insert(tech.as_str(), *level);
+    }
+    for (tech, level) in levels {
+        if level <= Fixed::ZERO {
             continue;
         }
         let Some(def) = db.technologies.get(tech) else { continue };
@@ -121,6 +137,10 @@ pub fn start_equipment(db: &Database, country: Tag) -> EquipmentChoice {
             for name in &unlock.names {
                 let Some(eq) = db.equipment.effective(name) else { continue };
                 let Some(archetype) = eq.text("archetype") else { continue };
+                if eq.module_slots.is_some() {
+                    modular.insert(archetype.to_string());
+                    continue;
+                }
                 let year = eq.number("year").unwrap_or(Fixed::ZERO);
                 let candidate = (year, name.clone());
                 let entry = newest.entry(archetype.to_string()).or_insert_with(|| candidate.clone());
@@ -130,7 +150,9 @@ pub fn start_equipment(db: &Database, country: Tag) -> EquipmentChoice {
             }
         }
     }
-    newest.into_iter().map(|(archetype, (_, name))| (archetype, name)).collect()
+    let needs_design = modular.into_iter().filter(|a| !newest.contains_key(a)).collect();
+    let choice = newest.into_iter().map(|(archetype, (_, name))| (archetype, name)).collect();
+    StartEquipment { choice, needs_design }
 }
 
 /// Builds every country's starting army from its order of battle. Countries in `countries` order, divisions in file
@@ -141,9 +163,8 @@ pub fn start_army(db: &Database, countries: &[Tag]) -> StartArmy {
     let has_dlc = |name: &str| db.dlc.iter().any(|d| d == name);
     for &country in countries {
         let Some(history) = db.country_history.get(country) else { continue };
-        let oob_name = match history.start_oob(&has_dlc) {
-            Ok(Some(name)) => name,
-            Ok(None) => continue,
+        let start = match history.start(&has_dlc) {
+            Ok(start) => start,
             Err(e) => {
                 army.issues.push(ArmyIssue {
                     country,
@@ -154,13 +175,13 @@ pub fn start_army(db: &Database, countries: &[Tag]) -> StartArmy {
                 continue;
             }
         };
-        let oob_name = &oob_name;
+        let Some(oob_name) = start.oob.as_ref() else { continue };
         let issue = |division: String, reason: String| ArmyIssue { country, oob: oob_name.clone(), division, reason };
         let Some(oob) = db.oobs.get(oob_name) else {
             army.issues.push(issue(String::new(), "order of battle not found".to_string()));
             continue;
         };
-        let choice = start_equipment(db, country);
+        let StartEquipment { choice, needs_design } = start_equipment(db, &start.technologies);
         // Template name → its id, or why its stats could not be computed.
         let mut made: BTreeMap<&str, Result<TemplateId, String>> = BTreeMap::new();
         for (index, def) in oob.divisions.iter().enumerate() {
@@ -174,6 +195,12 @@ pub fn start_army(db: &Database, countries: &[Tag]) -> StartArmy {
                         let id = TemplateId(u32::try_from(army.templates.len()).unwrap_or(u32::MAX));
                         army.templates.push(Template { owner: country, name: t.name.clone(), stats });
                         Ok(id)
+                    }
+                    Err(DivisionError::NoEquipmentChosen { sub_unit, archetype }) if needs_design.contains(&archetype) => {
+                        Err(format!(
+                            "template {:?}: sub-unit `{sub_unit}` needs `{archetype}`, a design with modules                              (equipment variants and module stats are not modelled yet)",
+                            t.name
+                        ))
                     }
                     Err(e) => Err(format!("template {:?}: {e}", t.name)),
                 }

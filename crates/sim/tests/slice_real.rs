@@ -28,6 +28,11 @@ fn slice_on_the_real_game() {
         report.network
     );
     assert!(!world.divisions.is_empty());
+    // Every country whose history sets an order of battle by DLC has an army (Germany chooses it inside `if` blocks).
+    let ger = data::Tag::parse("GER").unwrap_or_else(|| panic!("GER"));
+    assert!(world.divisions.values().any(|d| d.owner == ger), "Germany has divisions");
+    // No order of battle depends on a trigger we cannot evaluate.
+    assert!(issues.iter().all(|i| !i.reason.contains("cannot be evaluated")), "{issues:?}");
 
     // Every edge has its way back, at the same cost.
     let mut costs = Vec::new();

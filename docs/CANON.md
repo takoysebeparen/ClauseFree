@@ -352,18 +352,19 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   use an irregular separator, `HBC  - Hebei-Chahar.txt`, `KLT -Kalat.txt`); a second file for the same tag is
   ignored (none in the base game); `OOB` in upper case (AFA, ALB) means `oob`. Note that an `if` elsewhere in the file
   may still change a plain value when the script VM runs.
-- Starting order of battle (2026-12-07): the one exception to "plain effects only", because 29 countries (GER, SOV,
-  ...) choose it by DLC. `CountryHistory::oob_script` keeps the undated top-level `set_oob` effects and the `if`
-  chains containing one, in file order; `CountryHistory::start_oob` runs them. Flow control from the wiki ("Effect",
-  "Triggers", read 2026-12-07): an `if` without `limit` is true; `else_if` / `else` continue a chain nested inside
-  the preceding `if` / `else_if` or right after it, the unnested ones used where both exist; limits are AND, `OR`
-  any, `NOT` none (NOR); evaluation stops at the deciding trigger. Only `has_dlc` is evaluated (true for every DLC
-  present, see "DLC present"); any other trigger in a deciding position is reported as unknown. **Guess:** the keys
-  `if`, `else_if`, `else`, `limit`, `AND`, `OR`, `NOT` are read without regard to case (files write `IF`,
+- Starting order of battle and technologies (2026-12-07): the exception to "plain effects only", because 29 countries
+  (GER, SOV, ...) choose their order of battle by DLC, and many set technologies the same way.
+  `CountryHistory::start_script` keeps the undated top-level `set_oob` and `set_technology` effects and the `if`
+  chains containing them, in file order; `CountryHistory::start` runs them (the last order of battle wins;
+  technologies are listed in the order run, a later entry for a technology winning). Flow control from the wiki
+  ("Effect", "Triggers", read 2026-12-07): an `if` without `limit` is true; `else_if` / `else` continue a chain nested
+  inside the preceding `if` / `else_if` or right after it, the unnested ones used where both exist; limits are AND,
+  `OR` any, `NOT` none (NOR); evaluation stops at the deciding trigger. Only `has_dlc` is evaluated (true for every
+  DLC present, see "DLC present"); any other trigger in a deciding position is reported as unknown. **Guess:** the
+  keys `if`, `else_if`, `else`, `limit`, `AND`, `OR`, `NOT` are read without regard to case (files write `IF`,
   `ELSE_IF`). With the installed game (`0fd124c5`) every one of the 132 histories that sets an order of battle
-  resolves, with all DLC and with none; GER takes `GER_1936` without DLC and `GER_1936_nsb` with No Step Back.
-- Original defects found: ten histories name OOB files that no file defines (ARM names `AZR_1936`; AZR, BLR, CAM,
-  GEO, KAZ, LAO, MNT, UKR, VIN name `<TAG>_1936`).
+  resolves, with all DLC and with none; GER takes `GER_1936` without DLC and `GER_1936_nsb` with No Step Back. Other
+  effects inside those `if` blocks (`create_equipment_variant`, characters, ideas, ...) are still deferred.
 - Test: `crates/data/tests/ideas_characters_history.rs`, `crates/data/tests/start_oob.rs`
 
 ### Continents
@@ -1109,29 +1110,32 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 
 ### Divisions at the start
 - Status: guess for the equipment choice and the equipment share; the files load completely; **known gap**:
-  technologies and equipment variants set inside `if` blocks are not applied
+  equipment designs (`create_equipment_variant`, modules) are not modelled, so divisions that need them are left out
 - Source: `oob = "..."` / `set_oob = "..."` in `history/countries/*`; `history/units/*` (see "Orders of battle");
   `enable_equipments` of `common/technologies/*`; equipment `archetype` and `year` (`common/units/equipment/*`).
 - Behaviour: every country starts with the divisions of its order of battle. Which equipment variant they carry is
   not measured.
 - Ours: `sim::army::start_army` (called by `World::from_database`) creates every division of each country's
   `oob`, countries in tag order, divisions in file order, ids from 1, at full strength and organisation.
-  Guesses: each archetype is filled with the newest (`year`, then name) equipment that one of the country's undated
-  `set_technology` entries enables without a `limit` (`sim::army::start_equipment`); the equipment share is the
+  Guesses: each archetype is filled with the newest (`year`, then name) equipment without module slots that one of
+  the country's starting technologies (`CountryHistory::start`, the DLC `if` blocks included) enables without a
+  `limit` (`sim::army::start_equipment`). Equipment with module slots (the No Step Back tank chassis, planes, ships)
+  is a frame whose stats come from a design's modules, whose arithmetic is unmeasured (see "Equipment modules"); it
+  is never chosen, and divisions needing it are left out with that reason instead of being built from a bare frame
+  (a light tank chassis alone has no gun: the smallest cannon module adds 10 soft attack and 25 piercing); the equipment share is the
   division's `start_equipment_factor`, else the file's, else 1. Technology, doctrine and country modifiers are not
   applied to the stats (script layer, M5). Divisions whose template cannot be computed (no equipment of a needed
   archetype, for example artillery for a country without artillery technology) or whose location is not a land
   province are left out and reported (`World::from_database_reported`).
-- The order of battle is the one `CountryHistory::start_oob` chooses with the DLC present (see "Country history").
-  With the installed game (`0fd124c5`, all DLC) 1322 divisions of 236 templates are created and 99 left out: 10 name
-  an order of battle that does not exist (an original defect, see "Country history"), 89 use a template needing
-  equipment of an archetype that no starting technology enables (33 `light_armor` and 3 `light_tank_recon` without a
-  light tank chassis, 3 `medium_armor`, 5 light tank destroyers, 2 armoured cars, 37 artillery, 6 infantry equipment).
-  Known gap: those technologies, and with No Step Back the tank designs (`create_equipment_variant`), are set inside
-  `if` blocks of the history files, which are not run yet; so the tank divisions of GER, SOV, FRA, ITA, JAP and others
-  are missing, and PER has no infantry equipment. Until 2026-12-07 the conditional orders of battle themselves were
-  not read, and 29 countries started without an army.
-- Test: `crates/sim/tests/slice_real.rs` (`slice_on_the_real_game`)
+- The order of battle and technologies are the ones `CountryHistory::start` gives with the DLC present (see "Country
+  history"). With the installed game (`0fd124c5`, all DLC) 1348 divisions of 243 templates are created and 73 left
+  out: 10 name an order of battle that does not exist (an original defect, see "Country history"); 40 tank divisions
+  (GER, SOV, FRA, ITA, JAP, CZE and others, and the US cavalry with light tank recon) need a design with modules; 18
+  use artillery that no starting technology of SER (`YUG_1936`) or KAT (`COG_1936`) enables; 5 of BEL need a light
+  tank destroyer chassis that no starting technology enables. History: until 2026-12-07 the conditional orders of
+  battle were not read (29 countries without an army, 634 divisions), then the conditional technologies (1322
+  divisions, 99 left out).
+- Test: `crates/sim/tests/slice_real.rs` (`slice_on_the_real_game`), `crates/data/tests/start_oob.rs`
 
 ### Wars
 - Status: knowingly-simplified (placeholder for the slice)

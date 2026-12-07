@@ -14,10 +14,10 @@
 //! Effect shapes: `documentation/effects_documentation.md` (`set_politics`, `set_popularities`, `set_oob`,
 //! `set_research_slots`, `recruit_character`, `set_grand_doctrine`, `set_sub_doctrine`, `set_fuel_ratio`).
 //!
-//! **The starting order of battle** is the one exception to "plain effects only": many countries choose it by DLC
-//! (`if = { limit = { has_dlc = "No Step Back" } set_oob = "GER_1936_nsb" }`), so the top-level `set_oob` effects
-//! and the `if` chains that contain one are kept as [`CountryHistory::oob_script`] and run by
-//! [`CountryHistory::start_oob`]. Flow control as the wiki describes it ("Effect", "Triggers", read 2026-12-07): an
+//! **The starting order of battle and technologies** are the exception to "plain effects only": many countries
+//! choose them by DLC (`if = { limit = { has_dlc = "No Step Back" } set_oob = "GER_1936_nsb" set_technology = {...}
+//! }`), so the top-level `set_oob` and `set_technology` effects and the `if` chains that contain one are kept as
+//! [`CountryHistory::start_script`] and run by [`CountryHistory::start`]. Flow control as the wiki describes it ("Effect", "Triggers", read 2026-12-07): an
 //! `if` without `limit` is always true; `else_if` and `else` continue the chain either inside the preceding `if` /
 //! `else_if` ("nested") or right after it ("unnested"), and where both exist the unnested ones are used; in a limit
 //! the triggers are joined by AND, `OR` is true if any is, `NOT` if none is (a NOR), evaluation stops at the first
@@ -75,11 +75,12 @@ pub struct CountryHistory {
     pub sub_doctrines: Vec<String>,
     /// Dated blocks, applied by the script VM at their date. Only the dates are kept.
     pub dated: Vec<Date>,
-    /// The undated top-level effects that may set the order of battle, in file order (see the module documentation).
-    pub oob_script: Vec<OobEffect>,
+    /// The undated top-level effects that set the order of battle or technologies, with the `if` chains around them,
+    /// in file order (see the module documentation).
+    pub start_script: Vec<StartEffect>,
 }
 
-/// A trigger in the `limit` of an `if` that sets the order of battle.
+/// A trigger in the `limit` of an `if` of the [`CountryHistory::start_script`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartTrigger {
     /// `has_dlc = "<name>"`.
@@ -93,20 +94,31 @@ pub enum StartTrigger {
 }
 
 /// One branch of an `if` chain: the `if`, an `else_if` or the `else` (whose limit is empty, so always true).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OobBranch {
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartBranch {
     /// Joined by AND; empty is true.
     pub limit: Vec<StartTrigger>,
-    pub body: Vec<OobEffect>,
+    pub body: Vec<StartEffect>,
 }
 
-/// An effect that may set the order of battle.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OobEffect {
+/// An effect of the start that the simulation needs before the script VM exists.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StartEffect {
     /// `oob` / `OOB` / `set_oob = <name>`.
-    Set(String),
+    SetOob(String),
+    /// `set_technology = { <tech> = <level> ... }` (`popup = no` dropped).
+    SetTechnology(NumberList),
     /// An `if` chain: the first branch whose limit holds runs.
-    If(Vec<OobBranch>),
+    If(Vec<StartBranch>),
+}
+
+/// What running the [`CountryHistory::start_script`] gives.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StartState {
+    /// The last order of battle set.
+    pub oob: Option<String>,
+    /// Every `set_technology` entry run, in order (a later entry for the same technology wins).
+    pub technologies: NumberList,
 }
 
 /// A trigger that only the script VM can evaluate decided an order of battle.
@@ -157,21 +169,21 @@ fn all(list: &[StartTrigger], has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, Un
 }
 
 impl CountryHistory {
-    /// The order of battle the country starts with when `has_dlc(name)` tells which DLC are present: the last one set
-    /// by running [`CountryHistory::oob_script`].
-    pub fn start_oob(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<Option<String>, UnknownTrigger> {
+    /// Runs the [`CountryHistory::start_script`] with `has_dlc(name)` telling which DLC are present.
+    pub fn start(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<StartState, UnknownTrigger> {
         fn run(
-            effects: &[OobEffect],
+            effects: &[StartEffect],
             has_dlc: &dyn Fn(&str) -> bool,
-            current: &mut Option<String>,
+            state: &mut StartState,
         ) -> Result<(), UnknownTrigger> {
             for effect in effects {
                 match effect {
-                    OobEffect::Set(name) => *current = Some(name.clone()),
-                    OobEffect::If(branches) => {
+                    StartEffect::SetOob(name) => state.oob = Some(name.clone()),
+                    StartEffect::SetTechnology(list) => state.technologies.extend(list.iter().cloned()),
+                    StartEffect::If(branches) => {
                         for b in branches {
                             if all(&b.limit, has_dlc)? {
-                                run(&b.body, has_dlc, current)?;
+                                run(&b.body, has_dlc, state)?;
                                 break;
                             }
                         }
@@ -180,9 +192,14 @@ impl CountryHistory {
             }
             Ok(())
         }
-        let mut current = None;
-        run(&self.oob_script, has_dlc, &mut current)?;
-        Ok(current)
+        let mut state = StartState::default();
+        run(&self.start_script, has_dlc, &mut state)?;
+        Ok(state)
+    }
+
+    /// The order of battle the country starts with: [`CountryHistory::start`]'s.
+    pub fn start_oob(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<Option<String>, UnknownTrigger> {
+        self.start(has_dlc).map(|s| s.oob)
     }
 }
 
@@ -194,9 +211,9 @@ fn is_continuation(key: &str) -> bool {
     key.eq_ignore_ascii_case("else_if") || key.eq_ignore_ascii_case("else")
 }
 
-/// The effects of `block` that may set the order of battle, in order. `else_if` / `else` entries directly inside are
-/// not effects of this block (they continue the enclosing chain) and are skipped.
-fn oob_effects(block: &Block<'_>) -> Vec<OobEffect> {
+/// The start effects of `block`, in order. `else_if` / `else` entries directly inside are not effects of this block
+/// (they continue the enclosing chain) and are skipped.
+fn start_effects(block: &Block<'_>) -> Vec<StartEffect> {
     let entries: Vec<&Entry<'_>> = block.entries().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -205,7 +222,11 @@ fn oob_effects(block: &Block<'_>) -> Vec<OobEffect> {
         i += 1;
         if is_oob_key(key) {
             if let Some(s) = e.value.as_scalar() {
-                out.push(OobEffect::Set(s.unescaped().into_owned()));
+                out.push(StartEffect::SetOob(s.unescaped().into_owned()));
+            }
+        } else if key == "set_technology" {
+            if let Some(b) = e.value.as_block() {
+                out.push(StartEffect::SetTechnology(technology_levels(b)));
             }
         } else if key.eq_ignore_ascii_case("if") {
             let mut branches = branch_chain(e, false);
@@ -222,23 +243,28 @@ fn oob_effects(block: &Block<'_>) -> Vec<OobEffect> {
                 branches.truncate(1);
                 branches.extend(unnested);
             }
-            if branches.iter().any(|b| sets_oob(&b.body)) {
-                out.push(OobEffect::If(branches));
+            if branches.iter().any(|b| !b.body.is_empty()) {
+                out.push(StartEffect::If(branches));
             }
         }
     }
     out
 }
 
-fn sets_oob(effects: &[OobEffect]) -> bool {
-    effects.iter().any(|e| match e {
-        OobEffect::Set(_) => true,
-        OobEffect::If(branches) => branches.iter().any(|b| sets_oob(&b.body)),
-    })
+/// `<tech> = <level>` entries of a `set_technology` block whose value is a number; `popup = no` is not one.
+fn technology_levels(block: &Block<'_>) -> NumberList {
+    block
+        .entries()
+        .filter(|e| e.key.text != "popup")
+        .filter_map(|e| {
+            let s = e.value.as_scalar().filter(|s| !s.quoted)?;
+            Some((e.key.text.to_string(), Fixed::parse(s.text).ok()?))
+        })
+        .collect()
 }
 
 /// The branch of an `if`, `else_if` or `else` entry, followed by the branches nested in it.
-fn branch_chain(entry: &Entry<'_>, is_else: bool) -> Vec<OobBranch> {
+fn branch_chain(entry: &Entry<'_>, is_else: bool) -> Vec<StartBranch> {
     let Some(block) = entry.value.as_block() else { return Vec::new() };
     let limit = if is_else {
         Vec::new()
@@ -250,7 +276,7 @@ fn branch_chain(entry: &Entry<'_>, is_else: bool) -> Vec<OobBranch> {
             .flat_map(triggers)
             .collect()
     };
-    let mut chain = vec![OobBranch { limit, body: oob_effects(block) }];
+    let mut chain = vec![StartBranch { limit, body: start_effects(block) }];
     for nested in block.entries().filter(|e| is_continuation(e.key.text)) {
         chain.extend(branch_chain(nested, nested.key.text.eq_ignore_ascii_case("else")));
     }
@@ -346,7 +372,7 @@ fn parse_history(tag: Tag, root: &Block<'_>, ctx: &mut Ctx<'_, '_>) -> CountryHi
     // `OOB` (upper case) is written in two base game files; read as `oob` (see `docs/CANON.md`, "Country history").
     let oobs = f.take_entries(|e| is_oob_key(e.key.text));
     h.oob = last(oobs, |e| ctx.text(e, "country_history.oob"));
-    h.oob_script = oob_effects(root);
+    h.start_script = start_effects(root);
     h.research_slots = last(f.take_all("set_research_slots"), |e| ctx.int(e, "country_history.set_research_slots"));
     h.convoys = last(f.take_all("set_convoys"), |e| ctx.int(e, "country_history.set_convoys"));
     h.starting_train_buffer =

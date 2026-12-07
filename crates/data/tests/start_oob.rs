@@ -1,8 +1,9 @@
-//! The starting order of battle chosen by DLC (`CountryHistory::start_oob`): the flow-control shapes of the history
-//! files, and the real files (needs `HOI4_DIR` for the second test).
+//! The start chosen by DLC (`CountryHistory::start`: order of battle and technologies): the flow-control shapes of
+//! the history files, and the real files (needs `HOI4_DIR` for the last test).
 
 use std::path::Path;
 
+use common::Fixed;
 use data::Report;
 use data::country_history::{CountryHistories, UnknownTrigger, parse_file};
 use data::source::Source;
@@ -92,6 +93,23 @@ fn not_is_a_nor_and_ifs_nest() {
     assert_eq!(oob(inner, &["P", "N"]), some("P_N"));
     assert_eq!(oob(inner, &["N"]), some("N_ONLY"));
     assert_eq!(oob(inner, &[]), Ok(None));
+}
+
+#[test]
+fn technologies_inside_and_outside_ifs_run_in_order() {
+    let text = r#"
+        set_technology = { a = 1 popup = no }
+        if = { limit = { has_dlc = "N" } set_technology = { b = 1 } }
+        else = { set_technology = { c = 1 a = 0 } }
+        1939.1.1 = { set_technology = { later = 1 } }
+    "#;
+    let one = Fixed::ONE;
+    let start = |dlc: &[&str]| {
+        let has = |name: &str| dlc.contains(&name);
+        history(text).start(&has).unwrap_or_else(|e| panic!("{e}")).technologies
+    };
+    assert_eq!(start(&["N"]), vec![("a".to_string(), one), ("b".to_string(), one)]);
+    assert_eq!(start(&[]), vec![("a".to_string(), one), ("c".to_string(), one), ("a".to_string(), Fixed::ZERO)]);
 }
 
 #[test]
