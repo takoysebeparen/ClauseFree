@@ -32,6 +32,7 @@ use crate::technologies::{self, Technologies};
 use crate::terrain::{self, Terrain};
 use crate::unit_leader::{self, UnitLeaders};
 use crate::units::{self, COMBAT_SITUATIONS, Units};
+use crate::upgrades::{self, Upgrades};
 
 #[derive(Debug, Clone)]
 pub struct LoadOptions {
@@ -76,6 +77,7 @@ pub struct Database {
     pub unit_leaders: UnitLeaders,
     pub country_leader_traits: CountryLeaderTraits,
     pub doctrines: Doctrines,
+    pub upgrades: Upgrades,
 }
 
 impl Database {
@@ -109,6 +111,7 @@ impl Database {
             unit_leaders: unit_leader::load(vfs, &mut report),
             country_leader_traits: country_leader::load(vfs, &mut report),
             doctrines: doctrines::load(vfs, &mut report),
+            upgrades: upgrades::load(vfs, &mut report),
         };
         db.check_references(&mut report);
         (db, report)

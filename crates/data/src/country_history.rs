@@ -14,9 +14,10 @@
 //! Effect shapes: `documentation/effects_documentation.md` (`set_politics`, `set_popularities`, `set_oob`,
 //! `set_research_slots`, `recruit_character`, `set_grand_doctrine`, `set_sub_doctrine`, `set_fuel_ratio`).
 //!
-//! **The starting order of battle and technologies** are the exception to "plain effects only": many countries
-//! choose them by DLC (`if = { limit = { has_dlc = "No Step Back" } set_oob = "GER_1936_nsb" set_technology = {...}
-//! }`), so the top-level `set_oob` and `set_technology` effects and the `if` chains that contain one are kept as
+//! **The starting order of battle, technologies and equipment designs** are the exception to "plain effects only":
+//! many countries choose them by DLC (`if = { limit = { has_dlc = "No Step Back" } set_oob = "GER_1936_nsb"
+//! set_technology = {...} create_equipment_variant = {...} }`), so the top-level `set_oob`, `set_technology` and
+//! `create_equipment_variant` effects and the `if` chains that contain one are kept as
 //! [`CountryHistory::start_script`] and run by [`CountryHistory::start`]. Flow control as the wiki describes it ("Effect", "Triggers", read 2026-12-07): an
 //! `if` without `limit` is always true; `else_if` and `else` continue the chain either inside the preceding `if` /
 //! `else_if` ("nested") or right after it ("unnested"), and where both exist the unnested ones are used; in a limit
@@ -108,8 +109,30 @@ pub enum StartEffect {
     SetOob(String),
     /// `set_technology = { <tech> = <level> ... }` (`popup = no` dropped).
     SetTechnology(NumberList),
+    /// `create_equipment_variant = { ... }`.
+    CreateVariant(VariantDef),
     /// An `if` chain: the first branch whose limit holds runs.
     If(Vec<StartBranch>),
+}
+
+/// `create_equipment_variant` (`documentation/effects_documentation.md`): a design of an equipment type with modules
+/// and upgrade levels. Only what stats need is kept (not `name_group`, `model`, `icon`, `role_icon_index`,
+/// `design_team`, `mark_older_equipment_obsolete`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VariantDef {
+    /// `name`, optional in the documentation.
+    pub name: Option<String>,
+    /// `type`: an equipment type, not an archetype.
+    pub equipment: String,
+    /// `parent_version`, "Default 0. If not found the default variant will be used".
+    pub parent_version: i64,
+    /// `allow_without_tech`: "create the variant even if the type hasn't been unlocked yet".
+    pub allow_without_tech: bool,
+    pub obsolete: bool,
+    /// `upgrades = { <upgrade> = <level> }`; levels not written are inherited from the parent.
+    pub upgrades: Vec<(String, i64)>,
+    /// `modules = { <slot> = <module or empty> }`; slots not written are inherited from the parent.
+    pub modules: Vec<(String, String)>,
 }
 
 /// What running the [`CountryHistory::start_script`] gives.
@@ -119,6 +142,8 @@ pub struct StartState {
     pub oob: Option<String>,
     /// Every `set_technology` entry run, in order (a later entry for the same technology wins).
     pub technologies: NumberList,
+    /// Every `create_equipment_variant` run, in order.
+    pub variants: Vec<VariantDef>,
 }
 
 /// A trigger that only the script VM can evaluate decided an order of battle.
@@ -180,6 +205,7 @@ impl CountryHistory {
                 match effect {
                     StartEffect::SetOob(name) => state.oob = Some(name.clone()),
                     StartEffect::SetTechnology(list) => state.technologies.extend(list.iter().cloned()),
+                    StartEffect::CreateVariant(v) => state.variants.push(v.clone()),
                     StartEffect::If(branches) => {
                         for b in branches {
                             if all(&b.limit, has_dlc)? {
@@ -228,6 +254,10 @@ fn start_effects(block: &Block<'_>) -> Vec<StartEffect> {
             if let Some(b) = e.value.as_block() {
                 out.push(StartEffect::SetTechnology(technology_levels(b)));
             }
+        } else if key == "create_equipment_variant" {
+            if let Some(v) = e.value.as_block().and_then(variant_def) {
+                out.push(StartEffect::CreateVariant(v));
+            }
         } else if key.eq_ignore_ascii_case("if") {
             let mut branches = branch_chain(e, false);
             let mut unnested = Vec::new();
@@ -249,6 +279,32 @@ fn start_effects(block: &Block<'_>) -> Vec<StartEffect> {
         }
     }
     out
+}
+
+/// A `create_equipment_variant` block; `None` without a `type`.
+fn variant_def(block: &Block<'_>) -> Option<VariantDef> {
+    let text = |key: &str| {
+        block.entries().filter(|e| e.key.text == key).filter_map(|e| e.value.as_scalar()).last().map(|s| s.unescaped())
+    };
+    let yes = |key: &str| text(key).is_some_and(|v| v == "yes");
+    let pairs = |key: &str| -> Vec<(String, String)> {
+        block
+            .entries()
+            .filter(|e| e.key.text == key)
+            .filter_map(|e| e.value.as_block())
+            .flat_map(|b| b.entries())
+            .filter_map(|e| Some((e.key.text.to_string(), e.value.as_scalar()?.unescaped().into_owned())))
+            .collect()
+    };
+    Some(VariantDef {
+        name: text("name").map(|n| n.into_owned()),
+        equipment: text("type")?.into_owned(),
+        parent_version: text("parent_version").and_then(|v| v.parse().ok()).unwrap_or(0),
+        allow_without_tech: yes("allow_without_tech"),
+        obsolete: yes("obsolete"),
+        upgrades: pairs("upgrades").into_iter().filter_map(|(k, v)| Some((k, v.parse().ok()?))).collect(),
+        modules: pairs("modules"),
+    })
 }
 
 /// `<tech> = <level>` entries of a `set_technology` block whose value is a number; `popup = no` is not one.

@@ -5,15 +5,15 @@
 //! movement ([`crate::movement`]) read and change these values.
 //!
 //! **The starting army** comes from each country's order of battle (`oob = "..."` in `history/countries`, files in
-//! `history/units`), chosen by running the file's `set_oob` effects and the `if` chains around them with `has_dlc`
-//! answered from the DLC present ([`data::country_history::CountryHistory::start_oob`]). What no source gives yet,
-//! and is therefore a guess recorded in `docs/CANON.md`, "Divisions at the start":
+//! `history/units`), chosen with the technologies and designs by running the file's start effects and the `if`
+//! chains around them with `has_dlc` answered from the DLC present ([`data::country_history::CountryHistory::start`]).
+//! What no source gives yet, and is therefore a guess recorded in `docs/CANON.md`, "Divisions at the start":
 //!
-//! - which equipment fills each needed archetype: the newest (`year`, then name) equipment that the country's
-//!   starting technologies (also those set inside the same DLC `if` blocks) enable without a condition. Equipment
-//!   with module slots (the tank chassis of No Step Back, planes, ships) is a frame whose stats come from the modules
-//!   of a design (`create_equipment_variant`); designs and module arithmetic are not modelled yet, so it is never
-//!   chosen, and divisions that need it are left out with that reason rather than built from a bare frame;
+//! - which equipment fills each needed archetype: the newest (`year`, then name) equipment without module slots that
+//!   the country's starting technologies (also those set inside the same DLC `if` blocks) enable without a
+//!   condition. Equipment with module slots (the tank chassis of No Step Back, planes, ships) is a frame whose stats
+//!   come from a design ([`crate::design`]); a division gets one only where its order of battle names it
+//!   (`force_equipment_variants`), and is left out otherwise rather than built from a bare frame;
 //! - a division's equipment share: its own `start_equipment_factor`, else the file's, else full;
 //! - divisions start at full strength (manpower) and full organisation.
 //!
@@ -23,10 +23,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use common::Fixed;
+use data::country_history::{StartState, VariantDef};
+use data::equipment::EquipmentDef;
 use data::provinces::{ProvinceId, ProvinceKind};
 use data::{Database, Tag};
 
-use crate::division::{BattalionStats, DivisionError, DivisionStats, EquipmentChoice, division};
+use crate::design::{Design, DesignError, default_design, design_stats, resolve};
+use crate::division::{BattalionStats, Designs, DivisionError, DivisionStats, EquipmentChoice, division_with};
 use crate::hash::{StateHash, StateHasher};
 use crate::movement::Movement;
 
@@ -113,8 +116,10 @@ pub struct StartArmy {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StartEquipment {
     pub choice: EquipmentChoice,
-    /// Archetypes enabled only by equipment with module slots, which needs a design (not modelled yet).
+    /// Archetypes enabled only by equipment with module slots, which needs a design.
     pub needs_design: BTreeSet<String>,
+    /// Every equipment type the starting technologies enable (with or without module slots).
+    pub enabled: BTreeSet<String>,
 }
 
 /// The equipment a country's divisions start with: for each archetype, the newest equipment (highest `year`, then
@@ -124,6 +129,7 @@ pub struct StartEquipment {
 pub fn start_equipment(db: &Database, technologies: &[(String, Fixed)]) -> StartEquipment {
     let mut newest: BTreeMap<String, (Fixed, String)> = BTreeMap::new();
     let mut modular: BTreeSet<String> = BTreeSet::new();
+    let mut enabled: BTreeSet<String> = BTreeSet::new();
     let mut levels: BTreeMap<&str, Fixed> = BTreeMap::new();
     for (tech, level) in technologies {
         levels.insert(tech.as_str(), *level);
@@ -135,6 +141,7 @@ pub fn start_equipment(db: &Database, technologies: &[(String, Fixed)]) -> Start
         let Some(def) = db.technologies.get(tech) else { continue };
         for unlock in def.enable_equipments.iter().filter(|u| !u.conditional) {
             for name in &unlock.names {
+                enabled.insert(name.clone());
                 let Some(eq) = db.equipment.effective(name) else { continue };
                 let Some(archetype) = eq.text("archetype") else { continue };
                 if eq.module_slots.is_some() {
@@ -152,53 +159,151 @@ pub fn start_equipment(db: &Database, technologies: &[(String, Fixed)]) -> Start
     }
     let needs_design = modular.into_iter().filter(|a| !newest.contains_key(a)).collect();
     let choice = newest.into_iter().map(|(archetype, (_, name))| (archetype, name)).collect();
-    StartEquipment { choice, needs_design }
+    StartEquipment { choice, needs_design, enabled }
+}
+
+/// The designs countries start with, by owner, equipment type and name, as the definitions they amount to (or why
+/// they could not be computed).
+pub type StartDesigns = BTreeMap<(Tag, String, String), Result<EquipmentDef, DesignError>>;
+
+/// Runs a country's `create_equipment_variant` effects: a design whose type is not enabled is not created (unless
+/// `allow_without_tech`); its parent is the country's earlier design of the same type with the `parent_version`
+/// number (versions counted from 1 in creation order, a guess), else the default variant.
+fn country_designs(
+    db: &Database,
+    owner: Tag,
+    variants: &[VariantDef],
+    enabled: &BTreeSet<String>,
+    out: &mut StartDesigns,
+) {
+    let mut versions: BTreeMap<String, Vec<Design>> = BTreeMap::new();
+    for v in variants {
+        if !v.allow_without_tech && !enabled.contains(&v.equipment) {
+            continue;
+        }
+        let parent = usize::try_from(v.parent_version)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|i| versions.get(&v.equipment).and_then(|list| list.get(i)).cloned());
+        let parent = match parent {
+            Some(p) => Ok(p),
+            None => default_design(&db.equipment, &v.equipment),
+        };
+        let design = parent.map(|p| resolve(&p, v));
+        if let Ok(d) = &design {
+            versions.entry(v.equipment.clone()).or_default().push(d.clone());
+        }
+        if let Some(name) = &v.name {
+            let stats = design.and_then(|d| design_stats(&db.equipment, &db.modules, &db.upgrades, &d));
+            out.insert((owner, v.equipment.clone(), name.clone()), stats);
+        }
+    }
 }
 
 /// Builds every country's starting army from its order of battle. Countries in `countries` order, divisions in file
-/// order; ids count from 1.
+/// order; ids count from 1. A division's `force_equipment_variants` puts the named design (of its `creator`, else
+/// `owner`, else the division's country) in place of the equipment of that archetype; without a `version_name` it
+/// puts that equipment type (its default variant if it takes modules).
 pub fn start_army(db: &Database, countries: &[Tag]) -> StartArmy {
     let mut army = StartArmy::default();
-    let mut next_id = 1u32;
     let has_dlc = |name: &str| db.dlc.iter().any(|d| d == name);
+
+    // First every country's start and designs: a division may carry another country's design.
+    let mut starts: BTreeMap<Tag, (StartState, StartEquipment)> = BTreeMap::new();
+    let mut designs = StartDesigns::new();
     for &country in countries {
         let Some(history) = db.country_history.get(country) else { continue };
-        let start = match history.start(&has_dlc) {
-            Ok(start) => start,
-            Err(e) => {
-                army.issues.push(ArmyIssue {
-                    country,
-                    oob: String::new(),
-                    division: String::new(),
-                    reason: format!("order of battle unknown: {e}"),
-                });
-                continue;
+        match history.start(&has_dlc) {
+            Ok(start) => {
+                let equipment = start_equipment(db, &start.technologies);
+                country_designs(db, country, &start.variants, &equipment.enabled, &mut designs);
+                starts.insert(country, (start, equipment));
             }
-        };
+            Err(e) => army.issues.push(ArmyIssue {
+                country,
+                oob: String::new(),
+                division: String::new(),
+                reason: format!("order of battle unknown: {e}"),
+            }),
+        }
+    }
+
+    let mut next_id = 1u32;
+    for &country in countries {
+        let Some((start, equipment)) = starts.get(&country) else { continue };
         let Some(oob_name) = start.oob.as_ref() else { continue };
         let issue = |division: String, reason: String| ArmyIssue { country, oob: oob_name.clone(), division, reason };
         let Some(oob) = db.oobs.get(oob_name) else {
             army.issues.push(issue(String::new(), "order of battle not found".to_string()));
             continue;
         };
-        let StartEquipment { choice, needs_design } = start_equipment(db, &start.technologies);
-        // Template name → its id, or why its stats could not be computed.
-        let mut made: BTreeMap<&str, Result<TemplateId, String>> = BTreeMap::new();
+        // (template name, designs forced) → its id, or why its stats could not be computed.
+        let mut made: BTreeMap<(&str, Vec<String>), Result<TemplateId, String>> = BTreeMap::new();
         for (index, def) in oob.divisions.iter().enumerate() {
             let label = def.name.clone().unwrap_or_else(|| format!("#{}", index + 1));
-            let template = made.entry(def.template.as_str()).or_insert_with(|| {
+            let mut choice = equipment.choice.clone();
+            let mut chosen_designs = Designs::new();
+            let mut forced_problem = None;
+            for forced in &def.force_equipment_variants {
+                // The design belongs to the country that created it: `creator`, else `owner` (AFG_1936_nsb:
+                // `owner = AFG creator = FRA version_name = "FT mod. 31"`, a design of France's history).
+                let owner =
+                    forced.creator.as_deref().or(forced.owner.as_deref()).and_then(Tag::parse).unwrap_or(country);
+                let Some(name) = forced.version_name.clone().filter(|n| !n.is_empty()) else {
+                    // No design named: the equipment type itself (its default variant if it takes modules).
+                    let Some(def) = db.equipment.effective(&forced.equipment) else {
+                        forced_problem = Some(format!("forced equipment `{}` does not exist", forced.equipment));
+                        continue;
+                    };
+                    let Some(archetype) = def.text("archetype").map(str::to_string) else { continue };
+                    if def.module_slots.is_none() {
+                        choice.insert(archetype, forced.equipment.clone());
+                        continue;
+                    }
+                    let key = format!("{}:default", forced.equipment);
+                    let stats = default_design(&db.equipment, &forced.equipment)
+                        .and_then(|d| design_stats(&db.equipment, &db.modules, &db.upgrades, &d));
+                    match stats {
+                        Ok(design) => {
+                            choice.insert(archetype, key.clone());
+                            chosen_designs.insert(key, design);
+                        }
+                        Err(e) => forced_problem = Some(format!("default design of `{}`: {e}", forced.equipment)),
+                    }
+                    continue;
+                };
+                let key = format!("{}:{}:{}", owner.as_str(), forced.equipment, name);
+                match designs.get(&(owner, forced.equipment.clone(), name.clone())) {
+                    Some(Ok(design)) => {
+                        let Some(archetype) = design.text("archetype") else { continue };
+                        choice.insert(archetype.to_string(), key.clone());
+                        chosen_designs.insert(key, design.clone());
+                    }
+                    Some(Err(e)) => forced_problem = Some(format!("design {key}: {e}")),
+                    None => forced_problem = Some(format!("design {key} was not created at the start")),
+                }
+            }
+            if let Some(reason) = forced_problem {
+                army.issues.push(issue(label, reason));
+                continue;
+            }
+            let forced_key: Vec<String> = choice.iter().map(|(a, e)| format!("{a}={e}")).collect();
+            let template = made.entry((def.template.as_str(), forced_key)).or_insert_with(|| {
                 let Some(t) = oob.templates.iter().find(|t| t.name == def.template) else {
                     return Err(format!("template {:?} is not in the file", def.template));
                 };
-                match division(&db.units, &db.equipment, &db.defines, t, &choice) {
+                match division_with(&db.units, &db.equipment, &chosen_designs, &db.defines, t, &choice) {
                     Ok(stats) => {
                         let id = TemplateId(u32::try_from(army.templates.len()).unwrap_or(u32::MAX));
                         army.templates.push(Template { owner: country, name: t.name.clone(), stats });
                         Ok(id)
                     }
-                    Err(DivisionError::NoEquipmentChosen { sub_unit, archetype }) if needs_design.contains(&archetype) => {
+                    Err(DivisionError::NoEquipmentChosen { sub_unit, archetype })
+                        if equipment.needs_design.contains(&archetype) =>
+                    {
                         Err(format!(
-                            "template {:?}: sub-unit `{sub_unit}` needs `{archetype}`, a design with modules                              (equipment variants and module stats are not modelled yet)",
+                            "template {:?}: sub-unit `{sub_unit}` needs `{archetype}`, a design with modules, and the \
+                             order of battle names none",
                             t.name
                         ))
                     }

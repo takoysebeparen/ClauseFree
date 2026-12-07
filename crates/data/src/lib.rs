@@ -41,6 +41,7 @@ pub mod terrain;
 pub mod types;
 pub mod unit_leader;
 pub mod units;
+pub mod upgrades;
 
 pub use database::{Database, LoadOptions};
 pub use report::{Issue, IssueKind, Report};

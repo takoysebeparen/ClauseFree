@@ -221,6 +221,46 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   `dismantle_cost_ic` in two tank modules (first kept); six empty `can_convert_from = { }` blocks (ignored).
 - Test: `crates/data/tests/modules.rs`
 
+### Equipment upgrades
+- Status: files load completely; how levels combine with modules is unmeasured (see "Equipment designs")
+- Source: `common/units/equipment/upgrades/*.txt` (land, air, naval; 37 upgrades); wiki ("Tank designer", read
+  2026-12-07) for the meaning: per level "Reliability: –1.5%", "Max Speed: +0.1 km/h".
+- Ours: `data::upgrades` keeps `max_level`, the stat keys written in the upgrade (a share per level, such as
+  `reliability = -0.015`) and `add_stats` (added per level). Costs, level requirements and resource thresholds are
+  deferred (research and production do not use them yet).
+- Test: `crates/sim/tests/design.rs`
+
+### Equipment designs
+- Status: **guess for the stat arithmetic**, oracle O6 prepared (`oracle/README.md`), not yet run
+- Source: `documentation/effects_documentation.md`, `create_equipment_variant`: modules and upgrade levels not
+  written are "inherit[ed] from the parent", `parent_version` "Default 0. If not found the default variant will be
+  used", `empty` clears a slot, and without `allow_without_tech` the variant is created "once the type research
+  completes". Equipment `default_modules` and `module_add_stats_multiplier` (`common/units/equipment/*`); modules
+  (`add_stats`, `multiply_stats`); upgrades. Wiki ("Tank designer", read 2026-12-07): the chassis table shows 5.1,
+  6.3 and 7.4 km/h for chassis whose files say 4, 5 and 6 km/h, with the default gasoline engine (`add_stats`
+  `maximum_speed = 0.5`, `multiply_stats` `maximum_speed = 0.15`).
+- Ours (`sim::design`): a design is the type's default variant (its `default_modules`, no upgrades) or an earlier
+  design of the same type, with the variant's modules and upgrade levels on top. Its stats are, for every stat,
+  `type value × (1 + Σ module multiply_stats + Σ level × upgrade share) + Σ module add_stats × (1 +
+  module_add_stats_multiplier of the type) + Σ level × upgrade add_stats`. Guesses: the order (shares on the type's own
+  value only, additions after; `4 × 1.15 + 0.5 = 5.1` fits the wiki, `(4 + 0.5) × 1.15 = 5.175` does not);
+  `module_add_stats_multiplier` scales module additions and not upgrades; a country's designs of one type are
+  versions 1, 2, ... in creation order; modules with `add_average_stats` are refused (no tank module uses them).
+- Starting designs: `CountryHistory::start` runs `create_equipment_variant` with the other start effects (DLC `if`
+  blocks included); a design is created when the starting technologies enable its type. A division's
+  `force_equipment_variants = { <type> = { owner = X creator = Y version_name = "..." } }` carries the design of
+  its `creator` (else `owner`, else its country): AFG_1936_nsb names France's "FT mod. 31" with `owner = AFG creator
+  = FRA`. Without `version_name` it names an equipment type (`infantry_equipment_0 = { owner = "SOV" }`), used
+  instead of the newest one (its default variant if it takes modules).
+- Prediction for O6 (installed game `0fd124c5`, all DLC), GER "Panzer I Ausf. A" (`light_tank_chassis_1`, heavy
+  machine gun, one-man turret, Christie suspension, riveted armour, gasoline engine, radio; engine upgrade 5, armour
+  upgrade 1): speed 7.65 km/h, reliability 86.45%, soft attack 8, hard attack 2, piercing 6, breakthrough 10.25,
+  defense 2, armour 17.5, hardness 80%, fuel use 2.25, production cost 6.58.
+- Not modelled: tank roles (tank destroyer, SP artillery: role modifiers by sub-unit),
+  `module_multiply_stats_multiplier` (no base game file uses it), module count limits and slot rules (designs are
+  taken as written), `scaled_by_reliability`, technology bonuses to designs.
+- Test: `crates/sim/tests/design.rs`, `crates/sim/src/design.rs`
+
 ### Orders of battle (history/units)
 - Status: verified (files load completely)
 - Source: 609 files in `history/units` (revisions `7c6c1c59` and `8873ec77`).
@@ -1109,8 +1149,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     re-run as O4b with British Somaliland → French Somaliland.
 
 ### Divisions at the start
-- Status: guess for the equipment choice and the equipment share; the files load completely; **known gap**:
-  equipment designs (`create_equipment_variant`, modules) are not modelled, so divisions that need them are left out
+- Status: guess for the equipment choice and the equipment share; the files load completely; design stats are a
+  guess until oracle O6
 - Source: `oob = "..."` / `set_oob = "..."` in `history/countries/*`; `history/units/*` (see "Orders of battle");
   `enable_equipments` of `common/technologies/*`; equipment `archetype` and `year` (`common/units/equipment/*`).
 - Behaviour: every country starts with the divisions of its order of battle. Which equipment variant they carry is
@@ -1120,21 +1160,22 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   Guesses: each archetype is filled with the newest (`year`, then name) equipment without module slots that one of
   the country's starting technologies (`CountryHistory::start`, the DLC `if` blocks included) enables without a
   `limit` (`sim::army::start_equipment`). Equipment with module slots (the No Step Back tank chassis, planes, ships)
-  is a frame whose stats come from a design's modules, whose arithmetic is unmeasured (see "Equipment modules"); it
-  is never chosen, and divisions needing it are left out with that reason instead of being built from a bare frame
-  (a light tank chassis alone has no gun: the smallest cannon module adds 10 soft attack and 25 piercing); the equipment share is the
+  is a frame whose stats come from a design's modules; it is never chosen this way: a division gets a design only
+  where its order of battle names one (`force_equipment_variants`, see "Equipment designs"), and is left out
+  otherwise rather than built from a bare frame (a light tank chassis alone has no gun: the smallest cannon module
+  adds 10 soft attack and 25 piercing); the equipment share is the
   division's `start_equipment_factor`, else the file's, else 1. Technology, doctrine and country modifiers are not
   applied to the stats (script layer, M5). Divisions whose template cannot be computed (no equipment of a needed
   archetype, for example artillery for a country without artillery technology) or whose location is not a land
   province are left out and reported (`World::from_database_reported`).
-- The order of battle and technologies are the ones `CountryHistory::start` gives with the DLC present (see "Country
-  history"). With the installed game (`0fd124c5`, all DLC) 1348 divisions of 243 templates are created and 73 left
-  out: 10 name an order of battle that does not exist (an original defect, see "Country history"); 40 tank divisions
-  (GER, SOV, FRA, ITA, JAP, CZE and others, and the US cavalry with light tank recon) need a design with modules; 18
-  use artillery that no starting technology of SER (`YUG_1936`) or KAT (`COG_1936`) enables; 5 of BEL need a light
-  tank destroyer chassis that no starting technology enables. History: until 2026-12-07 the conditional orders of
-  battle were not read (29 countries without an army, 634 divisions), then the conditional technologies (1322
-  divisions, 99 left out).
+- The order of battle, technologies and designs are the ones `CountryHistory::start` gives with the DLC present (see
+  "Country history", "Equipment designs"). With the installed game (`0fd124c5`, all DLC) 1378 divisions of 269
+  templates are created and 43 left out: 10 name an order of battle that does not exist (an original defect, see
+  "Country history"); 18 use artillery that no starting technology of SER (`YUG_1936`) or KAT (`COG_1936`) enables; 5
+  of BEL need a light tank destroyer chassis that no starting technology enables; 10 need a tank design (ITA 3, JAP 3,
+  the US cavalry with light tank recon 3, SLO 1) and their order of battle names none (which design the game gives
+  them is unmeasured). History: 634 divisions before the conditional orders of battle were read, 1322 before the
+  conditional technologies, 1348 before designs.
 - Test: `crates/sim/tests/slice_real.rs` (`slice_on_the_real_game`), `crates/data/tests/start_oob.rs`
 
 ### Wars

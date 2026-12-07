@@ -137,10 +137,25 @@ impl std::error::Error for DivisionError {}
 /// equipment a country has researched. Choosing it is the caller's job.
 pub type EquipmentChoice = BTreeMap<String, String>;
 
+/// Designs by the name an [`EquipmentChoice`] uses for them: the equipment definitions they amount to
+/// ([`crate::design::design_stats`]). A chosen name found here is used instead of the equipment of that name.
+pub type Designs = BTreeMap<String, data::equipment::EquipmentDef>;
+
 /// Statistics of one battalion of `sub_unit` equipped according to `choice`.
 pub fn battalion(
     units: &Units,
     equipment: &Equipment,
+    sub_unit: &str,
+    choice: &EquipmentChoice,
+) -> Result<BattalionStats, DivisionError> {
+    battalion_with(units, equipment, &Designs::new(), sub_unit, choice)
+}
+
+/// [`battalion`], with `designs` for chosen names that are designs.
+pub fn battalion_with(
+    units: &Units,
+    equipment: &Equipment,
+    designs: &Designs,
     sub_unit: &str,
     choice: &EquipmentChoice,
 ) -> Result<BattalionStats, DivisionError> {
@@ -154,7 +169,10 @@ pub fn battalion(
             sub_unit: sub_unit.to_string(),
             archetype: archetype.clone(),
         })?;
-        let eq = equipment.effective(chosen).ok_or_else(|| DivisionError::UnknownEquipment(chosen.clone()))?;
+        let eq = match designs.get(chosen) {
+            Some(design) => design.clone(),
+            None => equipment.effective(chosen).ok_or_else(|| DivisionError::UnknownEquipment(chosen.clone()))?,
+        };
         for (i, key) in EQUIPMENT_KEYS.iter().enumerate() {
             let Some(value) = eq.number(key) else { continue };
             if *key == "maximum_speed" {
@@ -206,9 +224,21 @@ pub fn division(
     template: &DivisionTemplateDef,
     choice: &EquipmentChoice,
 ) -> Result<DivisionStats, DivisionError> {
+    division_with(units, equipment, &Designs::new(), defines, template, choice)
+}
+
+/// [`division`], with `designs` for chosen names that are designs.
+pub fn division_with(
+    units: &Units,
+    equipment: &Equipment,
+    designs: &Designs,
+    defines: &Defines,
+    template: &DivisionTemplateDef,
+    choice: &EquipmentChoice,
+) -> Result<DivisionStats, DivisionError> {
     let weight = defines.number(ARMOR_VS_AVERAGE).ok_or(DivisionError::MissingDefine(ARMOR_VS_AVERAGE))?;
     let stats = |slots: &[TemplateSlot]| -> Result<Vec<BattalionStats>, DivisionError> {
-        slots.iter().map(|s| battalion(units, equipment, &s.sub_unit, choice)).collect()
+        slots.iter().map(|s| battalion_with(units, equipment, designs, &s.sub_unit, choice)).collect()
     };
     let mut line = stats(&template.regiments)?;
     let mut support = stats(&template.support)?;

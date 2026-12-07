@@ -21,10 +21,9 @@ recorded in `CANON.md`.
       (`CountryHistory::start_oob`, DLC names from the `.dlc` descriptors); 1322 divisions instead of 634;
    2. technologies set inside the same `if` blocks: **done 2026-12-07** (`CountryHistory::start`); 1348 divisions,
       73 left out;
-   3. equipment designs (`create_equipment_variant` with modules and upgrades): needed by 40 tank divisions of the
-      majors. Module arithmetic is unmeasured (`CANON.md`, "Equipment modules"), so this needs the wiki's rules as a
-      hypothesis and an oracle on the tank designer screen (like O3 for divisions), and a rule for which design a
-      starting division carries;
+   3. equipment designs (`create_equipment_variant` with modules and upgrades): **first version 2026-12-07**
+      (`sim::design`), 1378 divisions, 43 left out. The stat arithmetic is a guess until oracle O6 (the game's
+      tank designer and division designer for Germany's Panzer I Ausf. A and Panzer-Division);
    4. organisation lost while moving and regained at rest (defines `HOURLY_ORG_MOVEMENT_IMPACT`, `INFRA_ORG_IMPACT`,
       sub-unit `default_morale`; wiki "Organization" to read first). Without regain a beaten division stays at 0
       organisation for good;
@@ -53,11 +52,11 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
 - Battles: one pair of divisions fights at a time; no width, reserves, targeting, combat tactics, rivers, forts,
   entrenchment, planning, air or supply. Divisions that cannot retreat are destroyed.
 - Divisions: stats without technology, doctrine or country modifiers, so battles between small 1936 divisions are
-  slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 73 divisions are left out
-  (`World::from_database_reported`), 40 of them tank divisions waiting for designs (above).
+  slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 43 divisions are left out
+  (`World::from_database_reported`); tank designs are computed by a guessed arithmetic (above).
 - Movement: no organisation loss or regain, rivers, supply, weather, attrition, strategic redeployment, naval
   transport, military access or allies; the speed scale is unmeasured.
 - Wars have no goals, sides or peace; any command issuer may order any division.
 - The political map still colours states by their starting controller.
-- Speed of the code itself: finding the divisions in a province scans every division (fine for 1348; an index by
+- Speed of the code itself: finding the divisions in a province scans every division (fine for 1378; an index by
   province comes with the benchmark).

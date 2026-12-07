@@ -386,6 +386,44 @@ plains; the map behind the console shows Djibouti and Niamey). Plains on `0fd124
 the same battle as plains. With the plains equipment loss known, the defender's equipment lost also follows the attack
 factor: 33.466 / 39.508 = 0.847 (forest), 0.748 (hills), 0.716 (jungle), 0.551 (forest + river), per battle.
 
+### O6: tank designs and a tank division (milestone M8)
+
+ClauseFree computes a design's stats as `type value × (1 + Σ shares) + Σ additions` (`docs/CANON.md`, "Equipment
+designs"); the order is a guess from the wiki's chassis table. This scenario reads the game's own numbers.
+
+1. Oracle playset (no other mods), **all DLC enabled** (No Step Back is needed for designs), new 1936 game as
+   Germany (GER), stay paused.
+2. Production, then the light tank design list: open "Panzer I Ausf. A" in the tank designer (view only, change
+   nothing). Screenshot the stats panel: speed, reliability, soft and hard attack, piercing, breakthrough, defense,
+   armour, hardness, fuel use, production cost. Hover the speed and the reliability to show their breakdown
+   tooltips and screenshot those too (they show how the parts combine).
+3. Do the same for "Panzer II Ausf. A" (light tank chassis 2: a chassis with `module_add_stats_multiplier`).
+4. Division designer for "Panzer-Division": screenshot the statistics panel, as in O3.
+
+Our prediction (installed game `0fd124c5`, `cargo run --release -p sim --example designs -- GER Panzer`):
+
+| | Panzer I Ausf. A | Panzer II Ausf. A |
+|---|---|---|
+| speed | 7.65 km/h | 8.6 km/h |
+| reliability | 86.45% | 91.75% |
+| soft / hard attack | 8 / 2 | 15.75 / 5.25 |
+| piercing | 6 | 20 |
+| breakthrough | 10.25 | 14.5 |
+| defense | 2 | 2 |
+| armour | 17.5 | 25 |
+| hardness | 80% | 80% |
+| fuel use | 2.25 | 2.15 |
+| production cost | 6.58 | 8.11 |
+
+"Panzer-Division" (4 light armour with Panzer I Ausf. A, 2 motorised, support recon, engineer, artillery), before
+any technology bonus: soft 61.9, hard 12.1, defense 101.72, breakthrough 76.65, piercing 5.4, armour 11.67,
+hardness 56.7%, speed 4 km/h, HP 67.2, organisation 22.2, width 12. The designer shows one decimal and truncates
+(O3b).
+
+What we learn: whether shares apply to the type's value only or to the sum, whether the chassis'
+`module_add_stats_multiplier` scales module additions, how upgrade levels enter, and how far 1936 technologies move
+a tank division.
+
 ### M1: reference screenshots of the map (milestone M6)
 
 Purpose: pictures of the original to put next to ClauseFree's (`tools/map_screenshots.ps1` takes ours into
