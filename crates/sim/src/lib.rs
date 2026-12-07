@@ -22,16 +22,21 @@
 //! println!("{} {:016x}", sim.world().time, sim.hash());
 //! ```
 
+pub mod army;
+pub mod battle;
 pub mod command;
 pub mod division;
 pub mod hash;
 pub mod land_combat;
+pub mod movement;
 pub mod parallel;
 pub mod rng;
+pub mod rules;
 pub mod time;
 pub mod world;
 
 pub use command::{Command, CommandKind, Issuer};
+pub use rules::{Rules, RulesReport};
 pub use world::{Setup, SetupError, World};
 
 use command::{CommandQueue, Executed, Outcome, Rejection, SubmitError};
@@ -46,12 +51,18 @@ pub enum Pulse {
     Yearly,
 }
 
-/// A piece of simulation logic. It must keep all its state in the [`World`].
+/// A piece of simulation logic. It must keep all its state in the [`World`]; it may read the [`Rules`].
 pub trait System: Send + Sync {
     /// A short name for logs and profiling.
     fn name(&self) -> &str;
     fn pulse(&self) -> Pulse;
-    fn run(&self, world: &mut World);
+    fn run(&self, world: &mut World, rules: &Rules);
+}
+
+/// The systems of the playable slice, in the order they run each hour: movement (which opens battles), then land
+/// combat. The order is our choice; the original's is unmeasured.
+pub fn slice_systems() -> Vec<Box<dyn System>> {
+    vec![Box::new(movement::Marching), Box::new(battle::LandCombat)]
 }
 
 /// What one step did.
@@ -68,14 +79,24 @@ pub struct StepReport {
 /// The world plus the machinery that advances it.
 pub struct Simulation {
     world: World,
+    rules: Rules,
     queue: CommandQueue,
     systems: Vec<Box<dyn System>>,
     log: Vec<Executed>,
 }
 
 impl Simulation {
+    /// A simulation without combat, movement or provinces ([`Rules::default`]).
     pub fn new(world: World) -> Simulation {
-        Simulation { world, queue: CommandQueue::default(), systems: Vec::new(), log: Vec::new() }
+        Simulation::with_rules(world, Rules::default())
+    }
+
+    pub fn with_rules(world: World, rules: Rules) -> Simulation {
+        Simulation { world, rules, queue: CommandQueue::default(), systems: Vec::new(), log: Vec::new() }
+    }
+
+    pub fn rules(&self) -> &Rules {
+        &self.rules
     }
 
     /// Adds a system; systems of the same pulse run in the order they were added.
@@ -110,7 +131,7 @@ impl Simulation {
         let commands = due.len();
         let mut rejected = 0;
         for (command, sequence) in due {
-            let outcome = apply(&mut self.world, &command.kind);
+            let outcome = apply(&mut self.world, &self.rules, &command.kind);
             if outcome != Outcome::Applied {
                 rejected += 1;
             }
@@ -157,13 +178,13 @@ impl Simulation {
     fn run_pulse(&mut self, pulse: Pulse) {
         for system in &self.systems {
             if system.pulse() == pulse {
-                system.run(&mut self.world);
+                system.run(&mut self.world, &self.rules);
             }
         }
     }
 }
 
-fn apply(world: &mut World, kind: &CommandKind) -> Outcome {
+fn apply(world: &mut World, rules: &Rules, kind: &CommandKind) -> Outcome {
     match kind {
         CommandKind::SetStateController { state, controller } => {
             if !world.has_country(*controller) {
@@ -176,6 +197,47 @@ fn apply(world: &mut World, kind: &CommandKind) -> Outcome {
                 }
                 None => Outcome::Rejected(Rejection::UnknownState(*state)),
             }
+        }
+        CommandKind::DeclareWar { attacker, defender } => {
+            for tag in [attacker, defender] {
+                if !world.has_country(*tag) {
+                    return Outcome::Rejected(Rejection::UnknownCountry(*tag));
+                }
+            }
+            if attacker == defender {
+                return Outcome::Rejected(Rejection::SameCountry(*attacker));
+            }
+            if !world.wars.insert(world::war_key(*attacker, *defender)) {
+                return Outcome::Rejected(Rejection::AlreadyAtWar(*attacker, *defender));
+            }
+            Outcome::Applied
+        }
+        CommandKind::Move { division, target } => {
+            let Some(d) = world.divisions.get(division) else {
+                return Outcome::Rejected(Rejection::UnknownDivision(*division));
+            };
+            if d.retreating() {
+                return Outcome::Rejected(Rejection::Retreating(*division));
+            }
+            if *target == d.location {
+                if let Some(d) = world.divisions.get_mut(division) {
+                    d.movement = None;
+                }
+                return Outcome::Applied;
+            }
+            let speed = world.templates.get(d.template.0 as usize).and_then(|t| t.stats.speed);
+            if rules.movement.is_none() || speed.is_none_or(|s| s <= common::Fixed::ZERO) {
+                return Outcome::Rejected(Rejection::CannotMove(*division));
+            }
+            let owner = d.owner;
+            let path = rules.network.path(d.location, *target, |p| movement::passable_for(world, owner, p));
+            let Some(path) = path else {
+                return Outcome::Rejected(Rejection::NoPath { division: *division, target: *target });
+            };
+            if let Some(d) = world.divisions.get_mut(division) {
+                d.movement = Some(movement::Movement { path, progress: common::Fixed::ZERO, retreat: false });
+            }
+            Outcome::Applied
         }
     }
 }

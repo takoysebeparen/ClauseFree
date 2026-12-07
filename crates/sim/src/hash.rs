@@ -6,10 +6,11 @@
 //! its fields in a fixed order and every collection hashes its length first, so `[a, b] + [c]` and `[a] + [b, c]`
 //! differ.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::Fixed;
 use data::Tag;
+use data::provinces::ProvinceId;
 use data::states::StateId;
 
 use crate::time::GameTime;
@@ -112,6 +113,41 @@ impl StateHash for Tag {
 impl StateHash for StateId {
     fn hash_into(&self, h: &mut StateHasher) {
         h.write_u32(self.0);
+    }
+}
+
+impl StateHash for ProvinceId {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u32(self.0);
+    }
+}
+
+impl StateHash for str {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_len(self.len());
+        h.write(self.as_bytes());
+    }
+}
+
+impl StateHash for String {
+    fn hash_into(&self, h: &mut StateHasher) {
+        self.as_str().hash_into(h);
+    }
+}
+
+impl<A: StateHash, B: StateHash> StateHash for (A, B) {
+    fn hash_into(&self, h: &mut StateHasher) {
+        self.0.hash_into(h);
+        self.1.hash_into(h);
+    }
+}
+
+impl<T: StateHash> StateHash for BTreeSet<T> {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_len(self.len());
+        for v in self {
+            v.hash_into(h);
+        }
     }
 }
 

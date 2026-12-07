@@ -31,8 +31,8 @@ This document is the contract for the new engine. If code and this document disa
  clausewitz     lossless lexer/parser for Paradox script and localisation files
 ```
 
-Crates: `clausewitz`, `vfs` (M1), `common` (fixed-point numbers), `data` (M2), `sim` (M3), `map`, `dds`, `render`
-and `app` (M6) exist. `dds` (texture decoder) depends on nothing. `map` depends only on `data` and `vfs`, so both `sim` and `render` may use it. `render` is headless
+Crates: `clausewitz`, `vfs` (M1), `common` (fixed-point numbers), `data` (M2), `sim` (M3; armies, battles and
+movement for the slice since M8, using `map` for the province graph), `map`, `dds`, `render` and `app` (M6) exist. `dds` (texture decoder) depends on nothing. `map` depends only on `data` and `vfs`, so both `sim` and `render` may use it. `render` is headless
 for now (map views painted on the CPU, testable without a GPU); `app` is the Bevy window and the only crate that
 depends on Bevy. Planned: `script`, `ui`.
 

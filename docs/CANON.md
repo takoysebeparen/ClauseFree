@@ -1084,6 +1084,99 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - The first desert pair (North Darfur → B.E.T.) could not start: both states are `impassable = yes`. The control was
     re-run as O4b with British Somaliland → French Somaliland.
 
+### Divisions at the start
+- Status: guess for the equipment choice and the equipment share; the files load completely; **known gap**: orders
+  of battle chosen by script are not loaded
+- Source: `oob = "..."` / `set_oob = "..."` in `history/countries/*`; `history/units/*` (see "Orders of battle");
+  `enable_equipments` of `common/technologies/*`; equipment `archetype` and `year` (`common/units/equipment/*`).
+- Behaviour: every country starts with the divisions of its order of battle. Which equipment variant they carry is
+  not measured.
+- Ours: `sim::army::start_army` (called by `World::from_database`) creates every division of each country's
+  `oob`, countries in tag order, divisions in file order, ids from 1, at full strength and organisation.
+  Guesses: each archetype is filled with the newest (`year`, then name) equipment that one of the country's undated
+  `set_technology` entries enables without a `limit` (`sim::army::start_equipment`); the equipment share is the
+  division's `start_equipment_factor`, else the file's, else 1. Technology, doctrine and country modifiers are not
+  applied to the stats (script layer, M5). Divisions whose template cannot be computed (no equipment of a needed
+  archetype, for example artillery for a country without artillery technology) or whose location is not a land
+  province are left out and reported (`World::from_database_reported`).
+- Known gap (2026-12-07, `0fd124c5`): of the 132 country history files that set an order of battle, 29 do it only
+  inside blocks, such as `if = { limit = { has_dlc = "No Step Back" } set_oob = "GER_1936_nsb" }`, which the data
+  layer does not evaluate; these countries (among them GER, ENG, FRA, ITA, JAP, SOV, CHI) start without an army. With
+  the installed game's files 634 divisions of 149 templates are created and 38 left out: 10 name an order of battle
+  that does not exist, 28 use a template needing equipment of an archetype that no starting technology enables (18
+  artillery, 6 infantry equipment, 4 light tank chassis).
+- Test: `crates/sim/tests/slice_real.rs` (`slice_on_the_real_game`)
+
+### Wars
+- Status: knowingly-simplified (placeholder for the slice)
+- Source: the effect `declare_war_on` (`documentation/effects_documentation.md`).
+- Ours: `World::wars` holds pairs of countries at war; the command `DeclareWar` adds one. No war goals,
+  justification, factions, allies, peace or war score. Countries at war may enter each other's provinces; nobody
+  else's (no military access).
+- Test: `crates/sim/tests/slice.rs` (`foreign_ground_needs_a_war`)
+
+### Battles in the world
+- Status: guess (built on the one-on-one model of "Land combat resolution", whose own status applies)
+- Source: wiki ("Land battle", read 2026-12-07) describes several divisions per side, combat width, reserves
+  (2% chance an hour to join) and targeting (each division's engagement width is twice its own width,
+  `NDefines.NMilitary.ENGAGEMENT_WIDTH_PER_WIDTH = 2.0`; uncoordinated attacks spread by width, coordinated ones on
+  a priority target). None of that is modelled yet.
+- Ours: `sim::battle::LandCombat`, hourly, after movement. A battle opens in a province when a division moves
+  towards it while it holds divisions of a country at war with the mover's owner. Each hour the attackers are the
+  divisions still moving into it, the defenders every division in it at war with an attacker (retreating ones
+  excluded on both sides). **One pair fights at a time**: the first attacker (joining order) and the first defender
+  (id order) that can fight; a defender that cannot fight retreats, an attacker that cannot fight gives up its
+  order. The pair fights with `Fighting::hour` (`Guesses::best_fit`, no combat tactics, the terrain of the province,
+  no river, night from the clock's hour). The loser of a pair: a defender retreats to the neighbouring province of
+  its own country with no enemy division (cheapest edge, then lowest id), or is destroyed if there is none; an
+  attacker gives up its order and stays. Experience gained is kept when the pair ends. Strength, organisation and
+  equipment are written to the divisions every hour, so one division in two battles loses in both.
+- To do: several divisions and targeting, width and reserves (M4 step 4, each with its own oracle scenario);
+  tactics (triggers, M5); rivers in battle (`rivers.bmp` not read yet); what really happens to a division that
+  cannot retreat.
+- Test: `crates/sim/tests/slice.rs`; `crates/sim/src/land_combat.rs` (`battle_results_are_pinned`: the hourly
+  split of the loop changes no result of `battle_with`)
+
+### Land movement
+- Status: wiki-only and guesses; oracle O5 (movement times) not yet run
+- Source: wiki ("Terrain", "Paths", read 2026-12-07): the path between two adjacent provinces is the straight line
+  between their centres, traced on a pixel grid so that diagonal lines are longer; its terrain and length give its
+  movement cost; a terrain's movement cost "increases the distance units have to travel by this factor"
+  (`movement_cost` in `common/terrain/00_terrain.txt`: plains 1.0, forest and hills 1.5, mountain and marsh 2.0,
+  urban 1.2, desert 1.05, water 1.0); amphibious landings have a fixed path cost of 24 pixels
+  (`AMPHIBIOUS_INVADE_MOVEMENT_COST = 24.0`, "total progress cost of movement"), which suggests that progress is
+  counted in pixels. Defines: `NGame.MAP_SCALE_PIXEL_TO_KM = 7.114` (5632 pixels ≈ 40 066 km, the equator);
+  `NMilitary`: `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT = -0.05` ("per infrastructure below maximum"),
+  `COMBAT_MOVEMENT_SPEED = 0.33` ("speed reduction base modifier in combat"), `RETREAT_SPEED_FACTOR = 0.25` ("speed
+  bonus when retreating"), `ZERO_ORG_MOVEMENT_MODIFIER = -0.8` ("speed impact at 0 org"), `LOW_ORG_FOR_ATTACK = 0.3`
+  ("at what org % we start affecting speed when doing hostile moves. scales down ZERO_ORG_MOVEMENT_MODIFIER"),
+  `ORG_LOSS_FACTOR_ON_CONQUER = 0.2` ("percentage of (max) org loss on taking enemy province"). The infrastructure
+  building is the one marked `infrastructure = yes` (`level_cap = { state_max = 5 }`).
+- Ours (`sim::movement`): the graph has the land provinces outside `impassable` states, joined where their pixels
+  touch (not across the left-right seam) and by `sea` lines of `adjacencies.csv`, minus `impassable` lines (10 028
+  provinces, 26 508 edges, 146 sea crossings, 92 borders removed with the installed game, `0fd124c5`). Guesses:
+  - a centre is the mean of the province's pixels, rounded down;
+  - the line is traced in 4-connected steps (length `|dx| + |dy|`), each pixel weighing its province's terrain
+    `movement_cost`; the cost is computed once per pair (from the lower id) and used both ways; the median edge
+    is 26 pixels (185 km, 46 hours at 4 km/h);
+  - a division covers `speed × max(0, 1 + modifiers) / MAP_SCALE_PIXEL_TO_KM` pixels an hour, the modifiers added:
+    infrastructure below maximum of the province entered (start level), the retreat bonus, and low organisation
+    (`ZERO_ORG_MOVEMENT_MODIFIER` at 0 organisation; on hostile moves scaled from 0 at `LOW_ORG_FOR_ATTACK` of full
+    organisation to the full value at 0); progress beyond the province is not carried over; a new order starts at 0;
+  - while attacking a defended province progress is multiplied by `COMBAT_MOVEMENT_SPEED` and capped at the edge
+    cost, so the division enters only when no defender is left;
+  - paths are the cheapest through provinces controlled by the owner or by a country at war with it (ties to the
+    lower id); entering an enemy-controlled province takes control of it (`World::province_control`; the state
+    controllers and the political map do not follow yet) and costs `ORG_LOSS_FACTOR_ON_CONQUER` of full
+    organisation.
+- Not modelled yet: organisation lost while moving (`HOURLY_ORG_MOVEMENT_IMPACT = -0.2`) and regained at rest (they
+  belong together), rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather, fuel, attrition, strategic
+  redeployment, naval transport, the empty-type adjacencies with rules (7, triggers), `LAND_SPEED_MODIFIER = 0.05`
+  ("basic speed control", its use unknown: if it scales speed, our times are off by a constant factor, which O5
+  will show).
+- Test: `crates/sim/src/movement.rs` (line tracing, paths), `crates/sim/tests/slice.rs`,
+  `crates/sim/tests/slice_real.rs` (the graph is symmetric, every starting division stands on it)
+
 ### Map rendering
 - Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses
   marked. First screenshots of the original exist (oracle M1, next entry); nothing in this entry has been compared

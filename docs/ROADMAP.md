@@ -25,7 +25,7 @@ Speed is never claimed before it is measured. That is why M4.5 exists.
 | M6 | Map parity | Map rendering visually matches the original at all zoom levels. **(paused 2026-12-06 at "good enough for the slice", see "Current priority": plan in `docs/M6_MAP.md`; steps 1–2 done: crate `map`, flat political map in a window; step 4
 done: crate `dds`; step 5 first version: terrain view; step 6 border lines, strait crossings and the demilitarised pulse done; the remaining polish is listed there under "Deferred")** |
 | M7 | UI from data | `.gui`/`.gfx` interpreter drives the real interface; hand-written windows removed. |
-| M8 | Playable slice | A 1936 start where the player can move units, fight, produce and research, faster than the original on the same machine. |
+| M8 | Playable slice | A 1936 start where the player can move units, fight, produce and research, faster than the original on the same machine. **(in progress, plan in `docs/M8_SLICE.md`: combat wired into the world and first movement done 2026-12-07, not yet measured)** |
 | M9 | Saves & multiplayer | Command-log replays, snapshots, deterministic lockstep. |
 | M10 | Mods | Load order, `replace_path`, popular mods start. |
 
@@ -34,8 +34,9 @@ done: crate `dds`; step 5 first version: terrain view; step 6 border lines, stra
 **Playable slice first, polish later.** The map is good enough to play on, so M6 is paused and the work goes to M8:
 
 1. Land combat (M4): accuracy tuning was closed after O4 (2026-12-01, `docs/CANON.md`); wire the existing combat
-   into the slice rather than tune it further.
+   into the slice rather than tune it further. **Done 2026-12-07** (`docs/M8_SLICE.md`).
 2. Movement of units, production and research, each checked against the oracle to a documented tolerance.
+   Movement: first version done 2026-12-07, oracle O5 still to run.
 3. Only the parts of M5 (script) the slice needs.
 4. A minimal interface (not M7).
 5. The benchmark: the same scenario over a long span of in-game time, ours against the original on the same machine.

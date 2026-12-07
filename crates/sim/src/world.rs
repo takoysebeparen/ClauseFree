@@ -1,15 +1,19 @@
 //! The world state: everything that the simulation evolves, and nothing else.
 //!
 //! State is plain data in ordered containers (`BTreeMap`, sorted `Vec`) indexed by stable ids, so iteration order is
-//! defined and the hash is reproducible. It grows system by system; for now it holds the clock, the generator and
-//! the political map at the start date (who owns and who controls each state).
+//! defined and the hash is reproducible. It grows system by system; for now it holds the clock, the generator, the
+//! political map at the start date (who owns and who controls each state and each land province), the wars, the
+//! divisions with their templates, and the battles being fought.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use data::provinces::ProvinceId;
 use data::states::StateId;
 use data::{Database, Date, Tag};
 
+use crate::army::{ArmyIssue, Division, DivisionId, Template, start_army};
+use crate::battle::Battle;
 use crate::hash::{StateHash, StateHasher, hash_of};
 use crate::rng::Rng;
 use crate::time::{GameTime, TimeError};
@@ -40,6 +44,21 @@ pub struct World {
     /// Every country tag, sorted.
     pub countries: Vec<Tag>,
     pub states: BTreeMap<StateId, StateControl>,
+    /// Who controls each land province. Starts as the controller of the province's state; changes when a division
+    /// takes it ([`crate::movement`]). The state controllers above do not follow it yet.
+    pub province_control: BTreeMap<ProvinceId, Tag>,
+    /// Pairs of countries at war, each pair sorted ([`war_key`]). Placeholder: no war goals, sides or factions.
+    pub wars: BTreeSet<(Tag, Tag)>,
+    /// Division templates, indexed by [`crate::army::TemplateId`].
+    pub templates: Vec<Template>,
+    pub divisions: BTreeMap<DivisionId, Division>,
+    /// Battles by the province defended.
+    pub battles: BTreeMap<ProvinceId, Battle>,
+}
+
+/// The key of a war between `a` and `b` in [`World::wars`].
+pub fn war_key(a: Tag, b: Tag) -> (Tag, Tag) {
+    if a <= b { (a, b) } else { (b, a) }
 }
 
 /// How to build the starting world.
@@ -77,7 +96,17 @@ impl std::error::Error for SetupError {}
 impl World {
     /// An empty world at `time`.
     pub fn empty(time: GameTime, seed: u64) -> World {
-        World { time, rng: Rng::new(seed, 0), countries: Vec::new(), states: BTreeMap::new() }
+        World {
+            time,
+            rng: Rng::new(seed, 0),
+            countries: Vec::new(),
+            states: BTreeMap::new(),
+            province_control: BTreeMap::new(),
+            wars: BTreeSet::new(),
+            templates: Vec::new(),
+            divisions: BTreeMap::new(),
+            battles: BTreeMap::new(),
+        }
     }
 
     /// The world at the start date, from loaded definitions.
@@ -87,7 +116,15 @@ impl World {
     ///
     /// **Guess (see `docs/CANON.md`, "Start of a game"):** a state whose history names an owner but no controller is
     /// controlled by its owner.
+    ///
+    /// Every country gets the army of its order of battle ([`crate::army::start_army`]); divisions that cannot be
+    /// built are left out (see [`World::from_database_reported`]). No war is running.
     pub fn from_database(db: &Database, setup: &Setup) -> Result<World, SetupError> {
+        World::from_database_reported(db, setup).map(|(world, _)| world)
+    }
+
+    /// [`World::from_database`], also returning the divisions of the orders of battle that were left out and why.
+    pub fn from_database_reported(db: &Database, setup: &Setup) -> Result<(World, Vec<ArmyIssue>), SetupError> {
         let start = match setup.start {
             Some(date) => date,
             None => {
@@ -103,12 +140,25 @@ impl World {
             let owner = def.history.owner;
             let controller = def.history.controller.or(owner);
             world.states.insert(*id, StateControl { owner, controller });
+            if let Some(c) = controller {
+                for p in &def.provinces {
+                    world.province_control.insert(*p, c);
+                }
+            }
         }
-        Ok(world)
+        let army = start_army(db, &world.countries);
+        world.templates = army.templates;
+        world.divisions = army.divisions;
+        Ok((world, army.issues))
     }
 
     pub fn has_country(&self, tag: Tag) -> bool {
         self.countries.binary_search(&tag).is_ok()
+    }
+
+    /// Whether `a` and `b` are at war with each other.
+    pub fn at_war(&self, a: Tag, b: Tag) -> bool {
+        a != b && self.wars.contains(&war_key(a, b))
     }
 
     /// The hash of the whole world state.
@@ -123,5 +173,10 @@ impl StateHash for World {
         self.rng.hash_into(h);
         self.countries.hash_into(h);
         self.states.hash_into(h);
+        self.province_control.hash_into(h);
+        self.wars.hash_into(h);
+        self.templates.hash_into(h);
+        self.divisions.hash_into(h);
+        self.battles.hash_into(h);
     }
 }

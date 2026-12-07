@@ -1,0 +1,48 @@
+//! What the simulation reads but never changes: constants from the defines, the guesses in use and the province
+//! graph. Built once from the game data; not part of the world state (it is not hashed or saved, because the same
+//! data gives the same rules).
+
+use data::Database;
+use map::ProvinceMap;
+
+use crate::land_combat::{CombatError, CombatRules, Guesses};
+use crate::movement::{MissingDefine, MovementRules, Network, NetworkReport};
+
+/// Read-only inputs of the systems and commands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rules {
+    /// `None`: battles are not fought (the defines are missing; see [`RulesReport`]).
+    pub combat: Option<CombatRules>,
+    /// The combat guesses the world fights with: [`Guesses::best_fit`].
+    pub guesses: Guesses,
+    /// `None`: divisions do not move.
+    pub movement: Option<MovementRules>,
+    pub network: Network,
+}
+
+/// What could not be read while building the rules.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RulesReport {
+    pub combat: Option<CombatError>,
+    pub movement: Option<MissingDefine>,
+    pub network: NetworkReport,
+}
+
+impl Default for Rules {
+    /// No combat, no movement, no provinces: for worlds that only keep the clock and the political map.
+    fn default() -> Rules {
+        Rules { combat: None, guesses: Guesses::best_fit(), movement: None, network: Network::default() }
+    }
+}
+
+impl Rules {
+    /// The rules of the loaded game, with the province graph from the province bitmap.
+    pub fn from_game(db: &Database, map: &ProvinceMap) -> (Rules, RulesReport) {
+        let mut report = RulesReport::default();
+        let combat = CombatRules::from_defines(&db.defines).map_err(|e| report.combat = Some(e)).ok();
+        let movement = MovementRules::from_defines(&db.defines).map_err(|e| report.movement = Some(e)).ok();
+        let (network, network_report) = Network::build(db, map);
+        report.network = network_report;
+        (Rules { combat, guesses: Guesses::best_fit(), movement, network }, report)
+    }
+}

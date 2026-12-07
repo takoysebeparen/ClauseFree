@@ -1,6 +1,6 @@
 [package]
 name = "sim"
-description = "Deterministic headless world simulation: clock, command queue, seeded RNG, state hash"
+description = "Deterministic headless world simulation: clock, command queue, seeded RNG, state hash, armies, battles, movement"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 common = { path = "../common" }
 data = { path = "../data" }
+map = { path = "../map" }
 rayon = "1"
 
 [dev-dependencies]

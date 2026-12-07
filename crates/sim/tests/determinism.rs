@@ -10,7 +10,7 @@ use data::{Date, Tag};
 use sim::command::Outcome;
 use sim::time::GameTime;
 use sim::world::StateControl;
-use sim::{Command, CommandKind, Issuer, Pulse, Setup, Simulation, System, World};
+use sim::{Command, CommandKind, Issuer, Pulse, Rules, Setup, Simulation, System, World};
 
 fn tag(s: &str) -> Tag {
     Tag::parse(s).unwrap_or_else(|| panic!("tag {s}"))
@@ -41,7 +41,7 @@ impl System for DailyShuffle {
     fn pulse(&self) -> Pulse {
         Pulse::Daily
     }
-    fn run(&self, world: &mut World) {
+    fn run(&self, world: &mut World, _rules: &Rules) {
         if world.states.is_empty() || world.countries.is_empty() {
             return;
         }
@@ -63,7 +63,7 @@ impl System for HourlyDraw {
     fn pulse(&self) -> Pulse {
         Pulse::Hourly
     }
-    fn run(&self, world: &mut World) {
+    fn run(&self, world: &mut World, _rules: &Rules) {
         world.rng.next_u32();
     }
 }
@@ -90,7 +90,9 @@ fn submit(sim: &mut Simulation, command: Command) {
 /// The hash after 400 days of the synthetic scenario with seed 1936. It is a constant so that the same test on
 /// another machine, OS or compiler proves the result is bit-identical there too. If a deliberate change to the
 /// world state or the systems changes it, update it in the same commit and say why.
-const GOLDEN_400_DAYS: u64 = 0xdb98_c263_dece_236b;
+/// Changed 2026-12-07: the world state gained province control, wars, templates, divisions and battles (hashed even
+/// when empty).
+const GOLDEN_400_DAYS: u64 = 0xce1e_3023_d4b8_a44b;
 
 #[test]
 fn same_seed_same_result() {
@@ -195,7 +197,7 @@ impl System for ParallelShuffle {
     fn pulse(&self) -> Pulse {
         Pulse::Daily
     }
-    fn run(&self, world: &mut World) {
+    fn run(&self, world: &mut World, _rules: &Rules) {
         let ids: Vec<StateId> = world.states.keys().copied().collect();
         let countries = world.countries.clone();
         let changes = sim::parallel::map_with_rng(&ids, &mut world.rng, |id, rng| {
@@ -225,7 +227,7 @@ fn parallel_run(threads: usize) -> u64 {
 }
 
 /// The hash of [`parallel_run`]; pinned for the same reason as [`GOLDEN_400_DAYS`].
-const GOLDEN_PARALLEL_200_DAYS: u64 = 0xaa93_98fc_4510_954f;
+const GOLDEN_PARALLEL_200_DAYS: u64 = 0xa871_4aa1_120d_6caf;
 
 /// The result does not depend on the number of threads.
 #[test]

@@ -69,4 +69,5 @@ works, whether combat order within an hour matters.
 5. Record each confirmed rule in `CANON.md` with the scenario id; mark M4 done when the scenarios of step 4 agree.
 
 Out of scope for M4: air support, supply, attrition, movement between provinces (needed for real fronts; they get
-their own milestones or come with M8).
+their own milestones or come with M8). Since 2026-12-07 the one-on-one model runs inside the world, hour by hour
+(`sim::battle`, `docs/M8_SLICE.md`); the steps of step 4 above now apply to those battles.

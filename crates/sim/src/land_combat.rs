@@ -442,6 +442,63 @@ pub struct BattleResult {
     pub defender: Losses,
 }
 
+/// What changes about one division while it fights: everything a battle needs besides its [`DivisionStats`]. A
+/// battle in the world keeps one per division engaged ([`crate::army`]); [`battle_with`] keeps two.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fighter {
+    /// Strength (HP) left.
+    pub strength: Fixed,
+    /// Share of the full equipment the division has (0..=1).
+    pub equipment: Fixed,
+    /// Share of the full equipment the division started the battle with.
+    pub start_equipment: Fixed,
+    pub organisation: Fixed,
+    /// Hours of battle counted towards experience, when [`Guesses::experience_gain`] is on. Kept as hours, not as
+    /// experience, because one hour's gain (`0.0001 × 1.528`) is finer than `Fixed` resolves.
+    pub experience_hours: Fixed,
+    /// Experience the division entered the battle with (0..=1, `start_experience_factor` of an order of battle).
+    pub start_experience: Fixed,
+}
+
+impl Fighter {
+    /// A division entering a battle with `strength`, `organisation`, a share `equipment` of its equipment and
+    /// `experience` (0..=1).
+    pub fn entering(strength: Fixed, organisation: Fixed, equipment: Fixed, experience: Fixed) -> Fighter {
+        let equipment = equipment.clamp(Fixed::ZERO, Fixed::ONE);
+        Fighter {
+            strength,
+            equipment,
+            start_equipment: equipment,
+            organisation,
+            experience_hours: Fixed::ZERO,
+            start_experience: experience.clamp(Fixed::ZERO, Fixed::ONE),
+        }
+    }
+
+    /// Whether the division can no longer fight ([`Guesses::stop_at_org`], or no strength left).
+    pub fn stopped(&self, guesses: &Guesses) -> bool {
+        self.organisation <= guesses.stop_at_org || self.strength <= Fixed::ZERO
+    }
+
+    /// Experience (0..=1) the division has now: what it entered with plus what the hours fought gave, when
+    /// [`Guesses::experience_gain`] is on.
+    pub fn experience(&self, rules: &CombatRules, guesses: &Guesses) -> Fixed {
+        if !guesses.experience_gain {
+            return self.start_experience;
+        }
+        let gained = self.experience_hours * rules.experience_per_hour * guesses.experience_rate;
+        (self.start_experience + gained).clamp(Fixed::ZERO, Fixed::ONE)
+    }
+}
+
+/// What lasts between the hours of one engagement of two divisions: hours fought and the tactics in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Engagement {
+    pub hours: u32,
+    pub attacker_tactic: Option<TacticChoice>,
+    pub defender_tactic: Option<TacticChoice>,
+}
+
 /// A division's state during the battle.
 #[derive(Debug, Clone, Copy)]
 struct Side<'a> {
@@ -452,14 +509,35 @@ struct Side<'a> {
     /// Share of the full equipment the division started the battle with.
     start_equipment: Fixed,
     organisation: Fixed,
-    /// Hours of battle counted towards experience, when [`Guesses::experience_gain`] is on. Kept as hours, not as
-    /// experience, because one hour's gain (`0.0001 × 1.528`) is finer than `Fixed` resolves.
+    /// See [`Fighter::experience_hours`].
     experience_hours: Fixed,
     /// Experience the division entered the battle with (0..=1, `start_experience_factor` of an order of battle).
     start_experience: Fixed,
 }
 
-impl Side<'_> {
+impl<'a> Side<'a> {
+    fn of(stats: &'a DivisionStats, f: &Fighter) -> Side<'a> {
+        Side {
+            stats,
+            strength: f.strength,
+            equipment: f.equipment,
+            start_equipment: f.start_equipment,
+            organisation: f.organisation,
+            experience_hours: f.experience_hours,
+            start_experience: f.start_experience,
+        }
+    }
+
+    fn fighter(&self) -> Fighter {
+        Fighter {
+            strength: self.strength,
+            equipment: self.equipment,
+            start_equipment: self.start_equipment,
+            organisation: self.organisation,
+            experience_hours: self.experience_hours,
+            start_experience: self.start_experience,
+        }
+    }
     /// The factor experience gives this division's attacks and defenses. `applies` tells whether experience gained in
     /// this battle counts for the value in question ([`Guesses::experience_applies`]); where it does not, the value
     /// follows the experience the division started with for the whole battle.
@@ -508,10 +586,6 @@ impl Side<'_> {
         if guesses.experience_lost_with_strength {
             self.experience_hours = (self.experience_hours * kept).max(Fixed::ZERO);
         }
-    }
-
-    fn stopped(&self, guesses: &Guesses) -> bool {
-        self.organisation <= guesses.stop_at_org || self.strength <= Fixed::ZERO
     }
 }
 
@@ -639,46 +713,71 @@ pub fn battle_with(
     max_hours: u32,
     rng: &mut Rng,
 ) -> BattleResult {
-    let start_a = setup.attacker_equipment.clamp(Fixed::ZERO, Fixed::ONE);
-    let start_d = setup.defender_equipment.clamp(Fixed::ZERO, Fixed::ONE);
-    let mut a = Side {
-        stats: attacker,
-        strength: attacker.hp,
-        equipment: start_a,
-        start_equipment: start_a,
-        organisation: attacker.organisation,
-        experience_hours: Fixed::ZERO,
-        start_experience: setup.attacker_experience.clamp(Fixed::ZERO, Fixed::ONE),
-    };
-    let mut d = Side {
-        stats: defender,
-        strength: defender.hp,
-        equipment: start_d,
-        start_equipment: start_d,
-        organisation: defender.organisation,
-        experience_hours: Fixed::ZERO,
-        start_experience: setup.defender_experience.clamp(Fixed::ZERO, Fixed::ONE),
-    };
-    // Wiki: the factors multiply, and the result is at least 1%.
-    let one_percent = Fixed::ONE.checked_div(Fixed::from_int(100)).unwrap_or(Fixed::ZERO);
-    let situation = ((Fixed::ONE + setup.terrain) * (Fixed::ONE + setup.river)).max(one_percent);
-    let breakthrough_situation = if guesses.terrain_on_breakthrough { situation } else { Fixed::ONE };
-    let mut hours = 0;
+    let mut a =
+        Fighter::entering(attacker.hp, attacker.organisation, setup.attacker_equipment, setup.attacker_experience);
+    let mut d =
+        Fighter::entering(defender.hp, defender.organisation, setup.defender_equipment, setup.defender_experience);
+    let mut engagement = Engagement::default();
     let mut winner = Winner::None;
-    let (mut tactic_a, mut tactic_d) = (None, None);
-    while hours < max_hours {
-        let hour_of_day = (guesses.first_hour.saturating_sub(1) + hours) % 24;
+    while engagement.hours < max_hours {
+        let hour_of_day = (guesses.first_hour.saturating_sub(1) + engagement.hours) % 24;
         let night = guesses.night.get(hour_of_day as usize).copied().unwrap_or(false);
+        let fighting = Fighting { setup, night, rules, guesses };
+        if let Some(w) = fighting.hour((attacker, &mut a), (defender, &mut d), &mut engagement, rng) {
+            winner = w;
+            break;
+        }
+    }
+    let lost = |stats: &DivisionStats, f: &Fighter| Losses {
+        organisation: stats.organisation - f.organisation,
+        strength: stats.hp - f.strength,
+        equipment: (f.start_equipment - f.equipment).max(Fixed::ZERO),
+    };
+    BattleResult { hours: engagement.hours, winner, attacker: lost(attacker, &a), defender: lost(defender, &d) }
+}
+
+/// The circumstances of one hour of an engagement.
+#[derive(Debug, Clone, Copy)]
+pub struct Fighting<'a> {
+    /// Tactics each side may pick, terrain and river. Its starting equipment and experience are not used here: they
+    /// are in the [`Fighter`]s.
+    pub setup: &'a Setup,
+    /// Whether the hour is night ([`Guesses::night`]).
+    pub night: bool,
+    pub rules: &'a CombatRules,
+    pub guesses: &'a Guesses,
+}
+
+impl Fighting<'_> {
+    /// One hour of `attacker` fighting `defender`: tactics are picked when due, both fire, damage lands, experience
+    /// grows. Returns the winner once one side stops, but never before `COMBAT_MINIMUM_TIME` hours.
+    pub fn hour(
+        &self,
+        attacker: (&DivisionStats, &mut Fighter),
+        defender: (&DivisionStats, &mut Fighter),
+        engagement: &mut Engagement,
+        rng: &mut Rng,
+    ) -> Option<Winner> {
+        let (setup, rules, guesses, night) = (self.setup, self.rules, self.guesses, self.night);
+        let (attacker, fa) = attacker;
+        let (defender, fd) = defender;
+        let mut a = Side::of(attacker, fa);
+        let mut d = Side::of(defender, fd);
+        // Wiki: the factors multiply, and the result is at least 1%.
+        let one_percent = Fixed::ONE.checked_div(Fixed::from_int(100)).unwrap_or(Fixed::ZERO);
+        let situation = ((Fixed::ONE + setup.terrain) * (Fixed::ONE + setup.river)).max(one_percent);
+        let breakthrough_situation = if guesses.terrain_on_breakthrough { situation } else { Fixed::ONE };
         // Guess: the first pick at the first hour, then every `tactic_swap_hours` (O2g: unchanged 2 h after the
         // start, changed 14 h after).
-        if hours % rules.tactic_swap_hours.max(1) == 0 {
-            tactic_a = pick_tactic(&setup.attacker_tactics, rng);
-            tactic_d = pick_tactic(&setup.defender_tactics, rng);
+        if engagement.hours.is_multiple_of(rules.tactic_swap_hours.max(1)) {
+            engagement.attacker_tactic = pick_tactic(&setup.attacker_tactics, rng);
+            engagement.defender_tactic = pick_tactic(&setup.defender_tactics, rng);
         }
+        let (tactic_a, tactic_d) = (engagement.attacker_tactic, engagement.defender_tactic);
         let sum = |f: fn(&TacticChoice) -> Fixed| {
             Fixed::ONE + tactic_a.as_ref().map_or(Fixed::ZERO, f) + tactic_d.as_ref().map_or(Fixed::ZERO, f)
         };
-        hours += 1;
+        engagement.hours += 1;
 
         // Both sides fire on the state at the start of the hour; damage lands afterwards.
         let attack = Volley {
@@ -721,26 +820,21 @@ pub fn battle_with(
             a.experience_hours += gain_a;
             d.experience_hours += gain_d;
         }
+        *fa = a.fighter();
+        *fd = d.fighter();
 
-        if hours < rules.minimum_hours {
-            continue;
+        if engagement.hours < rules.minimum_hours {
+            return None;
         }
         // Guess: if both stop in the same hour, the attack fails.
-        if a.stopped(guesses) {
-            winner = Winner::Defender;
-            break;
+        if fa.stopped(guesses) {
+            return Some(Winner::Defender);
         }
-        if d.stopped(guesses) {
-            winner = Winner::Attacker;
-            break;
+        if fd.stopped(guesses) {
+            return Some(Winner::Attacker);
         }
+        None
     }
-    let lost = |stats: &DivisionStats, side: &Side, start: Fixed| Losses {
-        organisation: stats.organisation - side.organisation,
-        strength: stats.hp - side.strength,
-        equipment: (start - side.equipment).max(Fixed::ZERO),
-    };
-    BattleResult { hours, winner, attacker: lost(attacker, &a, start_a), defender: lost(defender, &d, start_d) }
 }
 
 #[cfg(test)]
@@ -900,6 +994,62 @@ mod tests {
         let forest_river = lost(&Setup { terrain: f("-0.15"), river: r.river_small, ..Setup::default() });
         assert!(forest < plains, "{forest} {plains}");
         assert!(forest_river < forest, "{forest_river} {forest}");
+    }
+
+    /// A hash of many battles' results, pinned so that restructuring the loop cannot change a single random draw or
+    /// rounding (the oracle comparisons in `tests/land_combat*.rs` rely on these exact results).
+    #[test]
+    fn battle_results_are_pinned() {
+        let r = rules();
+        let f = |s: &str| Fixed::parse(s).unwrap_or(Fixed::ZERO);
+        let inf = DivisionStats {
+            soft_attack: f("36"),
+            hard_attack: f("6"),
+            defense: f("132"),
+            breakthrough: f("18"),
+            piercing: f("4"),
+            hp: f("150"),
+            organisation: f("60"),
+            ..Default::default()
+        };
+        let small = DivisionStats { soft_attack: f("12"), defense: f("44"), hp: f("50"), ..inf.clone() };
+        let tactics = vec![
+            TacticChoice { weight: f("4"), attacker: f("0.1"), defender: Fixed::ZERO },
+            TacticChoice { weight: f("1"), attacker: Fixed::ZERO, defender: f("0.2") },
+        ];
+        let setups = [
+            Setup::default(),
+            Setup {
+                attacker_equipment: f("0.5"),
+                attacker_tactics: tactics.clone(),
+                defender_tactics: tactics,
+                defender_experience: f("0.2"),
+                terrain: f("-0.15"),
+                river: r.river_small,
+                ..Setup::default()
+            },
+        ];
+        let guesses =
+            [Guesses::default(), Guesses::best_fit(), Guesses { counting: Counting::Expected, ..Guesses::default() }];
+        let mut h = crate::hash::StateHasher::default();
+        for (gi, g) in guesses.iter().enumerate() {
+            for (si, setup) in setups.iter().enumerate() {
+                for (pi, (a, d)) in [(&inf, &inf), (&inf, &small), (&small, &inf)].into_iter().enumerate() {
+                    for seed in 0..4u64 {
+                        let stream = (gi * 100 + si * 10 + pi) as u64;
+                        let res = battle_with(a, d, setup, &r, g, 24 * 60, &mut Rng::new(seed, stream));
+                        h.write_u32(res.hours);
+                        h.write_u8(res.winner as u8);
+                        for l in [res.attacker, res.defender] {
+                            h.write_i64(l.organisation.raw());
+                            h.write_i64(l.strength.raw());
+                            h.write_i64(l.equipment.raw());
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(h.finish(), 0x3644_fe3d_5212_3faa, "{:016x}", h.finish());
     }
 
     #[test]

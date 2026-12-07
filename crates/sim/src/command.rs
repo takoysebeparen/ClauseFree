@@ -10,8 +10,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use data::Tag;
+use data::provinces::ProvinceId;
 use data::states::StateId;
 
+use crate::army::DivisionId;
 use crate::time::GameTime;
 
 /// Who issued a command: a player slot (human or AI). Lower slots execute first within a tick.
@@ -28,6 +30,14 @@ pub enum CommandKind {
     /// (`documentation/effects_documentation.md`): only the controller changes. Side effects that the original may
     /// have (on units, supply, occupation) arrive with the systems that model them.
     SetStateController { state: StateId, controller: Tag },
+    /// Puts `attacker` and `defender` at war. A placeholder for the script effect `declare_war_on`
+    /// (`documentation/effects_documentation.md`): no war goal, no justification, no allies called in.
+    DeclareWar { attacker: Tag, defender: Tag },
+    /// Orders a division to move to `target` along the cheapest path through its own country's and enemy provinces
+    /// ([`crate::movement`]); entering a province held by enemy divisions is an attack. `target` equal to where the
+    /// division is cancels its order. Any issuer may order any division for now (issuers are not tied to countries
+    /// yet). Guess: a new order starts with no progress, even towards the same next province.
+    Move { division: DivisionId, target: ProvinceId },
 }
 
 /// A command for a given tick.
@@ -61,6 +71,19 @@ impl std::error::Error for SubmitError {}
 pub enum Rejection {
     UnknownState(StateId),
     UnknownCountry(Tag),
+    /// A country cannot declare war on itself.
+    SameCountry(Tag),
+    AlreadyAtWar(Tag, Tag),
+    UnknownDivision(DivisionId),
+    /// A retreating division takes no orders.
+    Retreating(DivisionId),
+    /// The division has no speed (none of its equipment gives one) or the rules have no movement.
+    CannotMove(DivisionId),
+    /// No path through provinces the division may enter.
+    NoPath {
+        division: DivisionId,
+        target: ProvinceId,
+    },
 }
 
 /// The outcome of one executed command.
