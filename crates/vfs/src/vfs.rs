@@ -91,6 +91,11 @@ impl Vfs {
         &self.layers
     }
 
+    /// Names of the DLC whose folders are layers ([`Layer::dlc`]), in layer order.
+    pub fn dlc_names(&self) -> Vec<&str> {
+        self.layers.iter().filter_map(|l| l.dlc.as_deref()).collect()
+    }
+
     /// Number of distinct files visible.
     pub fn len(&self) -> usize {
         self.files.len()

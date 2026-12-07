@@ -128,6 +128,28 @@ fn skip_dirs_keep_dlc_out_of_the_base_layer() {
     assert!(vfs.exists("common/only_dlc.txt") && vfs.exists("common/z.txt"));
     assert!(!vfs.exists("dlc/dlc001_x/common/a.txt"), "DLC folders are not visible as paths");
     assert!(!vfs.exists("integrated_dlc/dlc018_y/common/z.txt"));
+    assert!(vfs.dlc_names().is_empty(), "no descriptors, no names");
+}
+
+#[test]
+fn dlc_layers_take_their_name_from_the_descriptor() {
+    let game = Scratch::new("game_dlc_names");
+    game.write("common/a.txt", "base");
+    game.write(
+        "dlc/dlc034_nsb/dlc034.dlc",
+        "name = \"No Step Back\"
+path = dlc/dlc034_nsb/
+",
+    );
+    game.write("dlc/dlc014_wallpaper/readme.txt", "no descriptor");
+    game.write(
+        "integrated_dlc/dlc022_wtt/dlc022.dlc",
+        "name = \"Waking the Tiger\"
+",
+    );
+    let vfs = Vfs::new(discover_game_layers(game.path()));
+    assert_eq!(vfs.dlc_names(), vec!["Waking the Tiger", "No Step Back"]);
+    assert_eq!(vfs.layers()[0].dlc, None);
 }
 
 #[test]

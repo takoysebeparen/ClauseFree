@@ -48,6 +48,8 @@ impl Default for LoadOptions {
 /// All loaded definitions.
 #[derive(Debug, Clone, Default)]
 pub struct Database {
+    /// Names of the DLC present ([`vfs::Vfs::dlc_names`]), what the trigger `has_dlc` checks.
+    pub dlc: Vec<String>,
     pub provinces: Provinces,
     pub terrain: Terrain,
     pub countries: Countries,
@@ -80,6 +82,7 @@ impl Database {
     pub fn load(vfs: &Vfs, options: &LoadOptions) -> (Database, Report) {
         let mut report = Report::default();
         let db = Database {
+            dlc: vfs.dlc_names().into_iter().map(str::to_string).collect(),
             provinces: provinces::load(vfs, &mut report),
             terrain: terrain::load(vfs, &mut report),
             countries: countries::load(vfs, &mut report),

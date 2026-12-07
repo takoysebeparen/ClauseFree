@@ -83,6 +83,19 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   descriptor file name / `dependencies`. **Unverified:** where `integrated_dlc` sits (the wiki does not mention it).
 - Test: `crates/vfs/tests/layers.rs`
 
+### DLC present
+- Status: guess
+- Source: each DLC folder (`dlc/*`, `integrated_dlc/*`) holds a `.dlc` descriptor with `name = "..."` (for example
+  `dlc034.dlc`: `name = "No Step Back"`), the name the trigger `has_dlc` uses ("Checks if player has a DLC",
+  `documentation/triggers_documentation.md`). The launcher's `dlc_load.json` in the user directory lists
+  `disabled_dlcs`.
+- Ours: `vfs::Layer::dlc` is read from the first `*.dlc` file of a DLC folder; `Vfs::dlc_names` lists them and
+  `data::Database::dlc` keeps them. **Guess:** `has_dlc` is true for every DLC whose folder is a layer, the
+  integrated ones included; `disabled_dlcs` is not read yet (empty on the maintainer's machine, 2026-12-07). Folders
+  without a descriptor name (wallpapers, artbook, soundtrack) count as no DLC. "Man the Guns" exists in both
+  `integrated_dlc` and `dlc`.
+- Test: `crates/vfs/tests/layers.rs` (`dlc_layers_take_their_name_from_the_descriptor`)
+
 ### Evaluation order of files and duplicate definitions
 - Status: wiki-only
 - Source: https://hoi4.paradoxwikis.com/Modding, section "Loading files".
@@ -338,10 +351,20 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - **Guesses:** the tag is the first three characters of the file name (all base game files start with the tag; two
   use an irregular separator, `HBC  - Hebei-Chahar.txt`, `KLT -Kalat.txt`); a second file for the same tag is
   ignored (none in the base game); `OOB` in upper case (AFA, ALB) means `oob`. Note that an `if` elsewhere in the file
-  may still change a plain value when the script VM runs (GER picks its OOB inside `if` blocks).
+  may still change a plain value when the script VM runs.
+- Starting order of battle (2026-12-07): the one exception to "plain effects only", because 29 countries (GER, SOV,
+  ...) choose it by DLC. `CountryHistory::oob_script` keeps the undated top-level `set_oob` effects and the `if`
+  chains containing one, in file order; `CountryHistory::start_oob` runs them. Flow control from the wiki ("Effect",
+  "Triggers", read 2026-12-07): an `if` without `limit` is true; `else_if` / `else` continue a chain nested inside
+  the preceding `if` / `else_if` or right after it, the unnested ones used where both exist; limits are AND, `OR`
+  any, `NOT` none (NOR); evaluation stops at the deciding trigger. Only `has_dlc` is evaluated (true for every DLC
+  present, see "DLC present"); any other trigger in a deciding position is reported as unknown. **Guess:** the keys
+  `if`, `else_if`, `else`, `limit`, `AND`, `OR`, `NOT` are read without regard to case (files write `IF`,
+  `ELSE_IF`). With the installed game (`0fd124c5`) every one of the 132 histories that sets an order of battle
+  resolves, with all DLC and with none; GER takes `GER_1936` without DLC and `GER_1936_nsb` with No Step Back.
 - Original defects found: ten histories name OOB files that no file defines (ARM names `AZR_1936`; AZR, BLR, CAM,
   GEO, KAZ, LAO, MNT, UKR, VIN name `<TAG>_1936`).
-- Test: `crates/data/tests/ideas_characters_history.rs`
+- Test: `crates/data/tests/ideas_characters_history.rs`, `crates/data/tests/start_oob.rs`
 
 ### Continents
 - Status: verified from the files; how the original treats a bad index is unmeasured
@@ -1085,8 +1108,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     re-run as O4b with British Somaliland → French Somaliland.
 
 ### Divisions at the start
-- Status: guess for the equipment choice and the equipment share; the files load completely; **known gap**: orders
-  of battle chosen by script are not loaded
+- Status: guess for the equipment choice and the equipment share; the files load completely; **known gap**:
+  technologies and equipment variants set inside `if` blocks are not applied
 - Source: `oob = "..."` / `set_oob = "..."` in `history/countries/*`; `history/units/*` (see "Orders of battle");
   `enable_equipments` of `common/technologies/*`; equipment `archetype` and `year` (`common/units/equipment/*`).
 - Behaviour: every country starts with the divisions of its order of battle. Which equipment variant they carry is
@@ -1099,12 +1122,15 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   applied to the stats (script layer, M5). Divisions whose template cannot be computed (no equipment of a needed
   archetype, for example artillery for a country without artillery technology) or whose location is not a land
   province are left out and reported (`World::from_database_reported`).
-- Known gap (2026-12-07, `0fd124c5`): of the 132 country history files that set an order of battle, 29 do it only
-  inside blocks, such as `if = { limit = { has_dlc = "No Step Back" } set_oob = "GER_1936_nsb" }`, which the data
-  layer does not evaluate; these countries (among them GER, ENG, FRA, ITA, JAP, SOV, CHI) start without an army. With
-  the installed game's files 634 divisions of 149 templates are created and 38 left out: 10 name an order of battle
-  that does not exist, 28 use a template needing equipment of an archetype that no starting technology enables (18
-  artillery, 6 infantry equipment, 4 light tank chassis).
+- The order of battle is the one `CountryHistory::start_oob` chooses with the DLC present (see "Country history").
+  With the installed game (`0fd124c5`, all DLC) 1322 divisions of 236 templates are created and 99 left out: 10 name
+  an order of battle that does not exist (an original defect, see "Country history"), 89 use a template needing
+  equipment of an archetype that no starting technology enables (33 `light_armor` and 3 `light_tank_recon` without a
+  light tank chassis, 3 `medium_armor`, 5 light tank destroyers, 2 armoured cars, 37 artillery, 6 infantry equipment).
+  Known gap: those technologies, and with No Step Back the tank designs (`create_equipment_variant`), are set inside
+  `if` blocks of the history files, which are not run yet; so the tank divisions of GER, SOV, FRA, ITA, JAP and others
+  are missing, and PER has no infantry equipment. Until 2026-12-07 the conditional orders of battle themselves were
+  not read, and 29 countries started without an army.
 - Test: `crates/sim/tests/slice_real.rs` (`slice_on_the_real_game`)
 
 ### Wars

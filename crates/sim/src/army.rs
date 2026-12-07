@@ -5,8 +5,9 @@
 //! movement ([`crate::movement`]) read and change these values.
 //!
 //! **The starting army** comes from each country's order of battle (`oob = "..."` in `history/countries`, files in
-//! `history/units`). What no source gives yet, and is therefore a guess recorded in `docs/CANON.md`, "Divisions at
-//! the start":
+//! `history/units`), chosen by running the file's `set_oob` effects and the `if` chains around them with `has_dlc`
+//! answered from the DLC present ([`data::country_history::CountryHistory::start_oob`]). What no source gives yet,
+//! and is therefore a guess recorded in `docs/CANON.md`, "Divisions at the start":
 //!
 //! - which equipment fills each needed archetype: the newest (`year`, then name) equipment that the country's
 //!   starting technologies enable without a condition;
@@ -137,8 +138,23 @@ pub fn start_equipment(db: &Database, country: Tag) -> EquipmentChoice {
 pub fn start_army(db: &Database, countries: &[Tag]) -> StartArmy {
     let mut army = StartArmy::default();
     let mut next_id = 1u32;
+    let has_dlc = |name: &str| db.dlc.iter().any(|d| d == name);
     for &country in countries {
-        let Some(oob_name) = db.country_history.get(country).and_then(|h| h.oob.as_ref()) else { continue };
+        let Some(history) = db.country_history.get(country) else { continue };
+        let oob_name = match history.start_oob(&has_dlc) {
+            Ok(Some(name)) => name,
+            Ok(None) => continue,
+            Err(e) => {
+                army.issues.push(ArmyIssue {
+                    country,
+                    oob: String::new(),
+                    division: String::new(),
+                    reason: format!("order of battle unknown: {e}"),
+                });
+                continue;
+            }
+        };
+        let oob_name = &oob_name;
         let issue = |division: String, reason: String| ArmyIssue { country, oob: oob_name.clone(), division, reason };
         let Some(oob) = db.oobs.get(oob_name) else {
             army.issues.push(issue(String::new(), "order of battle not found".to_string()));

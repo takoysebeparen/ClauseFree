@@ -56,8 +56,11 @@ fn main() -> ExitCode {
         edges / 2,
         rules_report
     );
-    for issue in &issues {
+    for issue in issues.iter().take(10) {
         println!("  left out: {issue}");
+    }
+    if issues.len() > 10 {
+        println!("  ... and {} more", issues.len() - 10);
     }
 
     // The attack: a division next to a foreign province that holds a division.

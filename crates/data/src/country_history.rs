@@ -13,6 +13,17 @@
 //!
 //! Effect shapes: `documentation/effects_documentation.md` (`set_politics`, `set_popularities`, `set_oob`,
 //! `set_research_slots`, `recruit_character`, `set_grand_doctrine`, `set_sub_doctrine`, `set_fuel_ratio`).
+//!
+//! **The starting order of battle** is the one exception to "plain effects only": many countries choose it by DLC
+//! (`if = { limit = { has_dlc = "No Step Back" } set_oob = "GER_1936_nsb" }`), so the top-level `set_oob` effects
+//! and the `if` chains that contain one are kept as [`CountryHistory::oob_script`] and run by
+//! [`CountryHistory::start_oob`]. Flow control as the wiki describes it ("Effect", "Triggers", read 2026-12-07): an
+//! `if` without `limit` is always true; `else_if` and `else` continue the chain either inside the preceding `if` /
+//! `else_if` ("nested") or right after it ("unnested"), and where both exist the unnested ones are used; in a limit
+//! the triggers are joined by AND, `OR` is true if any is, `NOT` if none is (a NOR), evaluation stops at the first
+//! deciding trigger. Guess: the keys `if`, `else_if`, `else`, `limit`, `AND`, `OR`, `NOT` are read without regard to
+//! case (the files write `IF`, `ELSE_IF` as well). Only `has_dlc` is understood as a trigger; any other one makes
+//! the result unknown ([`UnknownTrigger`]).
 
 use std::collections::BTreeMap;
 
@@ -64,6 +75,210 @@ pub struct CountryHistory {
     pub sub_doctrines: Vec<String>,
     /// Dated blocks, applied by the script VM at their date. Only the dates are kept.
     pub dated: Vec<Date>,
+    /// The undated top-level effects that may set the order of battle, in file order (see the module documentation).
+    pub oob_script: Vec<OobEffect>,
+}
+
+/// A trigger in the `limit` of an `if` that sets the order of battle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartTrigger {
+    /// `has_dlc = "<name>"`.
+    HasDlc(String),
+    And(Vec<StartTrigger>),
+    Or(Vec<StartTrigger>),
+    /// True when none of them is.
+    Not(Vec<StartTrigger>),
+    /// Any other trigger, by its key: its value is not known before the script VM runs.
+    Other(String),
+}
+
+/// One branch of an `if` chain: the `if`, an `else_if` or the `else` (whose limit is empty, so always true).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OobBranch {
+    /// Joined by AND; empty is true.
+    pub limit: Vec<StartTrigger>,
+    pub body: Vec<OobEffect>,
+}
+
+/// An effect that may set the order of battle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OobEffect {
+    /// `oob` / `OOB` / `set_oob = <name>`.
+    Set(String),
+    /// An `if` chain: the first branch whose limit holds runs.
+    If(Vec<OobBranch>),
+}
+
+/// A trigger that only the script VM can evaluate decided an order of battle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownTrigger(pub String);
+
+impl std::fmt::Display for UnknownTrigger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the trigger `{}` cannot be evaluated yet", self.0)
+    }
+}
+
+impl StartTrigger {
+    /// The trigger's value when `has_dlc(name)` tells which DLC are present.
+    pub fn eval(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, UnknownTrigger> {
+        match self {
+            StartTrigger::HasDlc(name) => Ok(has_dlc(name)),
+            StartTrigger::And(list) => all(list, has_dlc),
+            StartTrigger::Or(list) => {
+                for t in list {
+                    if t.eval(has_dlc)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            StartTrigger::Not(list) => {
+                for t in list {
+                    if t.eval(has_dlc)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            StartTrigger::Other(key) => Err(UnknownTrigger(key.clone())),
+        }
+    }
+}
+
+/// AND of `list`, stopping at the first false trigger.
+fn all(list: &[StartTrigger], has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, UnknownTrigger> {
+    for t in list {
+        if !t.eval(has_dlc)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+impl CountryHistory {
+    /// The order of battle the country starts with when `has_dlc(name)` tells which DLC are present: the last one set
+    /// by running [`CountryHistory::oob_script`].
+    pub fn start_oob(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<Option<String>, UnknownTrigger> {
+        fn run(
+            effects: &[OobEffect],
+            has_dlc: &dyn Fn(&str) -> bool,
+            current: &mut Option<String>,
+        ) -> Result<(), UnknownTrigger> {
+            for effect in effects {
+                match effect {
+                    OobEffect::Set(name) => *current = Some(name.clone()),
+                    OobEffect::If(branches) => {
+                        for b in branches {
+                            if all(&b.limit, has_dlc)? {
+                                run(&b.body, has_dlc, current)?;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        let mut current = None;
+        run(&self.oob_script, has_dlc, &mut current)?;
+        Ok(current)
+    }
+}
+
+fn is_oob_key(key: &str) -> bool {
+    matches!(key, "oob" | "OOB" | "set_oob")
+}
+
+fn is_continuation(key: &str) -> bool {
+    key.eq_ignore_ascii_case("else_if") || key.eq_ignore_ascii_case("else")
+}
+
+/// The effects of `block` that may set the order of battle, in order. `else_if` / `else` entries directly inside are
+/// not effects of this block (they continue the enclosing chain) and are skipped.
+fn oob_effects(block: &Block<'_>) -> Vec<OobEffect> {
+    let entries: Vec<&Entry<'_>> = block.entries().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(e) = entries.get(i) {
+        let key = e.key.text;
+        i += 1;
+        if is_oob_key(key) {
+            if let Some(s) = e.value.as_scalar() {
+                out.push(OobEffect::Set(s.unescaped().into_owned()));
+            }
+        } else if key.eq_ignore_ascii_case("if") {
+            let mut branches = branch_chain(e, false);
+            let mut unnested = Vec::new();
+            while let Some(next) = entries.get(i).filter(|n| is_continuation(n.key.text)) {
+                unnested.extend(branch_chain(next, next.key.text.eq_ignore_ascii_case("else")));
+                i += 1;
+                if next.key.text.eq_ignore_ascii_case("else") {
+                    break;
+                }
+            }
+            if !unnested.is_empty() {
+                // Where both forms exist, the unnested continuations are used (wiki).
+                branches.truncate(1);
+                branches.extend(unnested);
+            }
+            if branches.iter().any(|b| sets_oob(&b.body)) {
+                out.push(OobEffect::If(branches));
+            }
+        }
+    }
+    out
+}
+
+fn sets_oob(effects: &[OobEffect]) -> bool {
+    effects.iter().any(|e| match e {
+        OobEffect::Set(_) => true,
+        OobEffect::If(branches) => branches.iter().any(|b| sets_oob(&b.body)),
+    })
+}
+
+/// The branch of an `if`, `else_if` or `else` entry, followed by the branches nested in it.
+fn branch_chain(entry: &Entry<'_>, is_else: bool) -> Vec<OobBranch> {
+    let Some(block) = entry.value.as_block() else { return Vec::new() };
+    let limit = if is_else {
+        Vec::new()
+    } else {
+        block
+            .entries()
+            .filter(|e| e.key.text.eq_ignore_ascii_case("limit"))
+            .filter_map(|e| e.value.as_block())
+            .flat_map(triggers)
+            .collect()
+    };
+    let mut chain = vec![OobBranch { limit, body: oob_effects(block) }];
+    for nested in block.entries().filter(|e| is_continuation(e.key.text)) {
+        chain.extend(branch_chain(nested, nested.key.text.eq_ignore_ascii_case("else")));
+    }
+    chain
+}
+
+fn triggers(block: &Block<'_>) -> Vec<StartTrigger> {
+    block
+        .entries()
+        .map(|e| {
+            let key = e.key.text;
+            let nested = || e.value.as_block().map(triggers).unwrap_or_default();
+            if key.eq_ignore_ascii_case("has_dlc") {
+                match e.value.as_scalar() {
+                    Some(s) => StartTrigger::HasDlc(s.unescaped().into_owned()),
+                    None => StartTrigger::Other(key.to_string()),
+                }
+            } else if key.eq_ignore_ascii_case("and") {
+                StartTrigger::And(nested())
+            } else if key.eq_ignore_ascii_case("or") {
+                StartTrigger::Or(nested())
+            } else if key.eq_ignore_ascii_case("not") {
+                StartTrigger::Not(nested())
+            } else {
+                StartTrigger::Other(key.to_string())
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -129,8 +344,9 @@ fn parse_history(tag: Tag, root: &Block<'_>, ctx: &mut Ctx<'_, '_>) -> CountryHi
     let mut h = CountryHistory { tag: Some(tag), file: ctx.src.path.clone(), ..Default::default() };
     h.capital = last(f.take_all("capital"), |e| ctx.u32(e, "country_history.capital").map(StateId));
     // `OOB` (upper case) is written in two base game files; read as `oob` (see `docs/CANON.md`, "Country history").
-    let oobs = f.take_entries(|e| matches!(e.key.text, "oob" | "OOB" | "set_oob"));
+    let oobs = f.take_entries(|e| is_oob_key(e.key.text));
     h.oob = last(oobs, |e| ctx.text(e, "country_history.oob"));
+    h.oob_script = oob_effects(root);
     h.research_slots = last(f.take_all("set_research_slots"), |e| ctx.int(e, "country_history.set_research_slots"));
     h.convoys = last(f.take_all("set_convoys"), |e| ctx.int(e, "country_history.set_convoys"));
     h.starting_train_buffer =

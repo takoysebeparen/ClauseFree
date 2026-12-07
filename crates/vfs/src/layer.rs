@@ -15,11 +15,14 @@ pub struct Layer {
     /// Directories (relative) that are not scanned at all. The base game uses this to leave out the `dlc` and
     /// `integrated_dlc` folders, which are layers of their own.
     pub skip_dirs: Vec<String>,
+    /// For a DLC folder: the DLC's name, as its `.dlc` descriptor writes it (`name = "No Step Back"`) and as the
+    /// trigger `has_dlc` names it.
+    pub dlc: Option<String>,
 }
 
 impl Layer {
     pub fn new(name: impl Into<String>, root: impl Into<PathBuf>) -> Self {
-        Self { name: name.into(), root: root.into(), replace_paths: Vec::new(), skip_dirs: Vec::new() }
+        Self { name: name.into(), root: root.into(), replace_paths: Vec::new(), skip_dirs: Vec::new(), dlc: None }
     }
 
     pub fn with_skip_dirs(mut self, dirs: impl IntoIterator<Item = String>) -> Self {
@@ -48,13 +51,14 @@ impl Layer {
         } else {
             d.name
         };
-        Some(Layer { name, root, replace_paths: d.replace_paths, skip_dirs: Vec::new() })
+        Some(Layer { name, root, replace_paths: d.replace_paths, skip_dirs: Vec::new(), dlc: None })
     }
 }
 
 /// Layers of an installation, lowest priority first: the base game, then `integrated_dlc/*`, then `dlc/*`, each
 /// group sorted by folder name. **The relative order of DLC is an assumption** (to be verified against the original,
-/// see docs/CANON.md); callers may reorder the result.
+/// see docs/CANON.md); callers may reorder the result. A DLC layer carries the name from the first (by file name)
+/// `*.dlc` descriptor in its folder, if that names one.
 pub fn discover_game_layers(game_dir: &Path) -> Vec<Layer> {
     let mut layers =
         vec![Layer::new("base", game_dir).with_skip_dirs(["dlc".to_string(), "integrated_dlc".to_string()])];
@@ -66,8 +70,24 @@ pub fn discover_game_layers(game_dir: &Path) -> Vec<Layer> {
         dirs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
         for dir in dirs {
             let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            layers.push(Layer::new(format!("{group}/{name}"), dir));
+            let dlc = dlc_name(&dir);
+            let mut layer = Layer::new(format!("{group}/{name}"), dir);
+            layer.dlc = dlc;
+            layers.push(layer);
         }
     }
     layers
+}
+
+/// The `name` of the first `*.dlc` descriptor (by file name) directly in `dir`, if it has a non-empty one.
+fn dlc_name(dir: &Path) -> Option<String> {
+    let read = std::fs::read_dir(dir).ok()?;
+    let mut files: Vec<PathBuf> = read
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| x.eq_ignore_ascii_case("dlc")))
+        .collect();
+    files.sort();
+    let first = files.first()?;
+    let text = clausewitz::decode(&std::fs::read(first).ok()?).into_owned();
+    Some(parse_descriptor(&text).name).filter(|n| !n.is_empty())
 }
