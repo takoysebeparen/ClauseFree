@@ -117,7 +117,7 @@ pub enum StartEffect {
 
 /// `create_equipment_variant` (`documentation/effects_documentation.md`): a design of an equipment type with modules
 /// and upgrade levels. Only what stats need is kept (not `name_group`, `model`, `icon`, `role_icon_index`,
-/// `design_team`, `mark_older_equipment_obsolete`).
+/// `mark_older_equipment_obsolete`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct VariantDef {
     /// `name`, optional in the documentation.
@@ -129,6 +129,9 @@ pub struct VariantDef {
     /// `allow_without_tech`: "create the variant even if the type hasn't been unlocked yet".
     pub allow_without_tech: bool,
     pub obsolete: bool,
+    /// `design_team = mio:<organization>` ("Optional. accepts mio:token, variable or keyword"); only the `mio:` form
+    /// is kept, without the prefix.
+    pub design_team: Option<String>,
     /// `upgrades = { <upgrade> = <level> }`; levels not written are inherited from the parent.
     pub upgrades: Vec<(String, i64)>,
     /// `modules = { <slot> = <module or empty> }`; slots not written are inherited from the parent.
@@ -302,6 +305,7 @@ fn variant_def(block: &Block<'_>) -> Option<VariantDef> {
         parent_version: text("parent_version").and_then(|v| v.parse().ok()).unwrap_or(0),
         allow_without_tech: yes("allow_without_tech"),
         obsolete: yes("obsolete"),
+        design_team: text("design_team").and_then(|t| t.strip_prefix("mio:").map(str::to_string)),
         upgrades: pairs("upgrades").into_iter().filter_map(|(k, v)| Some((k, v.parse().ok()?))).collect(),
         modules: pairs("modules"),
     })

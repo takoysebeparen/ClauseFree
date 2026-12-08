@@ -20,6 +20,7 @@ use crate::equipment_groups::{self, EquipmentGroups};
 use crate::ideas::{self, Ideas};
 use crate::ideologies::{self, Ideologies};
 use crate::localisation::{self, Localisation};
+use crate::mio::{self, Mios};
 use crate::modules::{self, ConvertFrom, Modules};
 use crate::oob::{self, Oobs};
 use crate::provinces::{self, ProvinceKind, Provinces};
@@ -78,6 +79,7 @@ pub struct Database {
     pub country_leader_traits: CountryLeaderTraits,
     pub doctrines: Doctrines,
     pub upgrades: Upgrades,
+    pub mios: Mios,
 }
 
 impl Database {
@@ -112,6 +114,7 @@ impl Database {
             country_leader_traits: country_leader::load(vfs, &mut report),
             doctrines: doctrines::load(vfs, &mut report),
             upgrades: upgrades::load(vfs, &mut report),
+            mios: mio::load(vfs, &mut report),
         };
         db.check_references(&mut report);
         (db, report)

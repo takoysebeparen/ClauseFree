@@ -388,8 +388,9 @@ factor: 33.466 / 39.508 = 0.847 (forest), 0.748 (hills), 0.716 (jungle), 0.551 (
 
 ### O6: tank designs and a tank division (milestone M8)
 
-ClauseFree computes a design's stats as `type value × (1 + Σ shares) + Σ additions` (`docs/CANON.md`, "Equipment
-designs"); the order is a guess from the wiki's chassis table. This scenario reads the game's own numbers.
+Before this run ClauseFree computed a design's stats as `type value × (1 + Σ shares) + Σ additions`
+(`docs/CANON.md`, "Equipment designs"), a guess from the wiki's chassis table. This scenario reads the game's
+own numbers.
 
 1. Oracle playset (no other mods), **all DLC enabled** (No Step Back is needed for designs), new 1936 game as
    Germany (GER), stay paused.
@@ -400,7 +401,7 @@ designs"); the order is a guess from the wiki's chassis table. This scenario rea
 3. Do the same for "Panzer II Ausf. A" (light tank chassis 2: a chassis with `module_add_stats_multiplier`).
 4. Division designer for "Panzer-Division": screenshot the statistics panel, as in O3.
 
-Our prediction (installed game `0fd124c5`, `cargo run --release -p sim --example designs -- GER Panzer`):
+Our prediction before the run (installed game `0fd124c5`, `cargo run --release -p sim --example designs -- GER Panzer`):
 
 | | Panzer I Ausf. A | Panzer II Ausf. A |
 |---|---|---|
@@ -423,6 +424,43 @@ hardness 56.7%, speed 4 km/h, HP 67.2, organisation 22.2, width 12. The designer
 What we learn: whether shares apply to the type's value only or to the sum, whether the chassis'
 `module_add_stats_multiplier` scales module additions, how upgrade levels enter, and how far 1936 technologies move
 a tank division.
+
+**Done 2026-12-09** (installed game `0fd124c5`, all DLC; the version number was not noted). Run by the maintainer;
+seven screenshots: Panzer I stats with the speed and reliability tooltips, "Panzer II" stats (engine 3, armour 3;
+the designer shows its name as "Panzer II Ausf. A") with the speed and soft attack tooltips, the Panzer-Division
+designer with and without the soft attack tooltip (which gave no breakdown). Production list: Panzer I Ausf. A
+5.6, Panzer II Ausf. A 6.4 and 6.6.
+
+| | Panzer I Ausf. A | Panzer II (armour 3) |
+|---|---|---|
+| speed | 7.9 km/h | 8.6 km/h |
+| reliability | 86.4% | 91.0% |
+| HP (battalion) | 3.2 | 3.3 |
+| soft / hard attack | 8.0 / 2.0 | 15.7 / 5.2 |
+| piercing | 6.0 | 20.0 |
+| breakthrough (battalion) | not visible | 20.8 |
+| defense | not visible | 2.3 |
+| armour | not visible | 26.1 |
+| hardness | not visible | 80.0% |
+| fuel use | 2.25 | 2.15 |
+| production cost | 5.64 | 6.63 |
+
+Tooltips: Panzer I speed = chassis +5.0, gasoline engine +1.3, Christie +1.1, armour −0.1, engine +0.5; reliability =
+chassis +95.0%, engine −7.1%, armour −1.4%. Panzer II speed = chassis +6.0, gasoline engine +1.4, Christie +1.2,
+armour −0.3, engine +0.3, autocannon −0.1; soft attack = autocannon +15.7. Panzer-Division (shown with Panzer II):
+speed 8.6, HP 72.6, organisation 22.2, recovery 0.27, recon 1.5, suppression 14.4, weight 5.8, supply 1.21, average
+reliability 86.9%, soft 92.9, hard 25.1, air 0, defense 102.9, breakthrough 112.8, armour 17.4, piercing 14.7,
+entrenchment 2.0, width 12, hardness 56.6%; manpower 5500, training 180 days, fuel capacity 585.6, fuel use 12.20;
+artillery 12, infantry equipment 250, trucks 90, support equipment 40, light tanks 240.
+
+Result: **the prediction was wrong** on speed, breakthrough, defense, armour and cost. Shares multiply the type
+value *plus* every addition (Christie's +20% gives 1.1 = 0.2 × 5.9); the design team's organization adds its
+`initial_trait` bonus as one more share (Daimler-Benz: −5% armour, defence, cost); the screens cut digits. The
+designer's breakthrough and HP are the battalion's (sub-unit +15% breakthrough; HP from `scaled_by_reliability`).
+Division speed comes from `transport` equipment. With these rules every number above is matched
+(`crates/sim/tests/design.rs`, `oracle_o6_tank_designs`); see `docs/CANON.md`, "Equipment designs" and "Division
+stats". Not used: recovery, recon, suppression, weight, supply, average reliability, entrenchment, costs (not
+computed by ClauseFree yet).
 
 ### M1: reference screenshots of the map (milestone M6)
 

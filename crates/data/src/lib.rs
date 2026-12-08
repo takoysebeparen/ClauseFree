@@ -27,6 +27,7 @@ pub mod ideas;
 pub mod ideologies;
 pub mod localisation;
 pub mod lua;
+pub mod mio;
 pub mod modules;
 pub mod oob;
 pub mod provinces;

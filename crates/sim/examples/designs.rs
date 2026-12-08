@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use data::Tag;
 use sim::army::{start_army, start_equipment};
-use sim::design::{default_design, design_stats, resolve};
+use sim::design::{default_design, design_stats_in, resolve};
 
 const STATS: [&str; 12] = [
     "maximum_speed",
@@ -66,7 +66,7 @@ fn main() -> ExitCode {
         println!("{name} ({}){}", v.equipment, if created { "" } else { " [type not researched: not created]" });
         println!("  modules {:?}", design.modules);
         println!("  upgrades {:?}", design.upgrades);
-        match design_stats(&db.equipment, &db.modules, &db.upgrades, &design) {
+        match design_stats_in(&db, &design) {
             Ok(def) => {
                 let line: Vec<String> =
                     STATS.iter().filter_map(|k| def.number(k).map(|v| format!("{k} {v}"))).collect();

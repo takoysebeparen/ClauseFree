@@ -22,8 +22,8 @@ recorded in `CANON.md`.
    2. technologies set inside the same `if` blocks: **done 2026-12-07** (`CountryHistory::start`); 1348 divisions,
       73 left out;
    3. equipment designs (`create_equipment_variant` with modules and upgrades): **first version 2026-12-07**
-      (`sim::design`), 1378 divisions, 43 left out. The stat arithmetic is a guess until oracle O6 (the game's
-      tank designer and division designer for Germany's Panzer I Ausf. A and Panzer-Division);
+      (`sim::design`), 1378 divisions, 43 left out; **arithmetic measured by oracle O6 on 2026-12-09** (shares on the
+      sum, the design team's organization bonus; also division speed from `transport` and HP from reliability);
    4. organisation lost while moving and regained at rest (defines `HOURLY_ORG_MOVEMENT_IMPACT`, `INFRA_ORG_IMPACT`,
       sub-unit `default_morale`; wiki "Organization" to read first). Without regain a beaten division stays at 0
       organisation for good;
@@ -53,7 +53,7 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
   entrenchment, planning, air or supply. Divisions that cannot retreat are destroyed.
 - Divisions: stats without technology, doctrine or country modifiers, so battles between small 1936 divisions are
   slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 43 divisions are left out
-  (`World::from_database_reported`); tank designs are computed by a guessed arithmetic (above).
+  (`World::from_database_reported`); tank designs match O6 for light tanks, other archetypes are unmeasured.
 - Movement: no organisation loss or regain, rivers, supply, weather, attrition, strategic redeployment, naval
   transport, military access or allies; the speed scale is unmeasured.
 - Wars have no goals, sides or peace; any command issuer may order any division.

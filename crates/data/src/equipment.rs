@@ -117,15 +117,8 @@ pub const EQUIPMENT_TEXTS: [&str; 15] = [
 ];
 
 /// Keys that hold triggers (script) or data for later layers.
-const DEFERRED: [&str; 7] = [
-    "can_be_produced",
-    "can_be_lend_leased",
-    "modifier_stat",
-    "scaled_by_reliability",
-    "for_each",
-    "upgrade_window_override",
-    "variant_name",
-];
+const DEFERRED: [&str; 6] =
+    ["can_be_produced", "can_be_lend_leased", "modifier_stat", "for_each", "upgrade_window_override", "variant_name"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EquipmentDef {
@@ -150,6 +143,9 @@ pub struct EquipmentDef {
     /// `default_modules = { <slot> = <module>|empty }`, as written.
     pub default_modules: Vec<(String, String)>,
     pub module_add_stats_multiplier: NumberList,
+    /// `scaled_by_reliability = { <stat> = <value> }`: stats whose "magnitude" scales with the equipment's
+    /// reliability (1.19 patch notes).
+    pub scaled_by_reliability: NumberList,
 }
 
 /// `module_slots = ...`.
@@ -365,6 +361,7 @@ fn inherit_from_archetype(out: &mut EquipmentDef, own: &EquipmentDef, base: &Equ
     merge_pairs(&mut out.flags, &base.flags);
     merge_pairs(&mut out.texts, &base.texts);
     merge_pairs(&mut out.module_add_stats_multiplier, &base.module_add_stats_multiplier);
+    merge_pairs(&mut out.scaled_by_reliability, &base.scaled_by_reliability);
     for (mine, inherited) in [
         (&mut out.types, &base.types),
         (&mut out.upgrades, &base.upgrades),
@@ -525,6 +522,11 @@ fn parse_equipment(name: &str, duplicate: bool, block: &Block<'_>, ctx: &mut Ctx
         && let Some(b) = ctx.block(entry, "equipment.module_add_stats_multiplier")
     {
         e.module_add_stats_multiplier = ctx.numbers(b, "equipment.module_add_stats_multiplier");
+    }
+    if let Some(entry) = f.take("scaled_by_reliability")
+        && let Some(b) = ctx.block(entry, "equipment.scaled_by_reliability")
+    {
+        e.scaled_by_reliability = ctx.numbers(b, "equipment.scaled_by_reliability");
     }
     f.defer_matching(|k| DEFERRED.contains(&k));
     f.finish(ctx);

@@ -164,6 +164,7 @@ pub fn battalion_with(
     let mut from_equipment = [Fixed::ZERO; EQUIPMENT_KEYS.len()];
     let mut speed: Option<Fixed> = None;
     let mut hardness = Fixed::ZERO;
+    let mut hp_from_equipment = Fixed::ZERO;
     for (archetype, _amount) in &def.need {
         let chosen = choice.get(archetype).ok_or_else(|| DivisionError::NoEquipmentChosen {
             sub_unit: sub_unit.to_string(),
@@ -176,7 +177,12 @@ pub fn battalion_with(
         for (i, key) in EQUIPMENT_KEYS.iter().enumerate() {
             let Some(value) = eq.number(key) else { continue };
             if *key == "maximum_speed" {
-                // Guess: with several equipment types, the slowest sets the speed.
+                // `transport` is the "Equipment that sets the unit's speed": only it counts when written (O6: the
+                // Panzer-Division's motorized battalions, `transport = motorized_equipment`, do not hold it to the
+                // 4 km/h of their infantry equipment). Otherwise, a guess: the slowest equipment sets the speed.
+                if def.transport.as_ref().is_some_and(|t| t != archetype) {
+                    continue;
+                }
                 speed = Some(speed.map_or(value, |s| s.min(value)));
             } else {
                 from_equipment[i] += value;
@@ -184,6 +190,15 @@ pub fn battalion_with(
         }
         if let Some(h) = eq.number("hardness") {
             hardness = hardness.max(h);
+        }
+        // `scaled_by_reliability` (the base game uses it only for `max_strength = 0.5` of tank chassis): the value
+        // times the reliability, which counts up to 100% ("For 100%+ Reliability tanks it should increase the HP of
+        // Light/Medium/Heavy/... Armor to 3.5 HP from 2 HP", 1.19 patch notes; the cap is read from that phrase).
+        let reliability = eq.number("reliability").unwrap_or(Fixed::ONE).min(Fixed::ONE);
+        for (k, v) in &eq.scaled_by_reliability {
+            if k == "max_strength" {
+                hp_from_equipment += *v * reliability;
+            }
         }
     }
 
@@ -202,7 +217,10 @@ pub fn battalion_with(
         armor: modified(6),
         hardness,
         speed,
-        hp: own(def, "max_strength"),
+        // The sub-unit's own `max_strength` plus the equipment's, which it multiplies like other stats: 2 + 0.5 × 3 =
+        // 3.5, 0.5 + 0.5 × 1.5 = 1.25 and 0.1 + 0.5 × 1.1 = 0.65, the three values of the 1.19 patch notes; O6: 3.2
+        // and 3.3 HP for light tank battalions of 86.45% and 91% reliability.
+        hp: own(def, "max_strength") + hp_from_equipment * (Fixed::ONE + own(def, "max_strength")),
         organisation: own(def, "max_organisation"),
         combat_width: own(def, "combat_width"),
         manpower: own(def, "manpower"),

@@ -28,7 +28,7 @@ use data::equipment::EquipmentDef;
 use data::provinces::{ProvinceId, ProvinceKind};
 use data::{Database, Tag};
 
-use crate::design::{Design, DesignError, default_design, design_stats, resolve};
+use crate::design::{Design, DesignError, default_design, design_stats_in, resolve};
 use crate::division::{BattalionStats, Designs, DivisionError, DivisionStats, EquipmentChoice, division_with};
 use crate::hash::{StateHash, StateHasher};
 use crate::movement::Movement;
@@ -194,7 +194,7 @@ fn country_designs(
             versions.entry(v.equipment.clone()).or_default().push(d.clone());
         }
         if let Some(name) = &v.name {
-            let stats = design.and_then(|d| design_stats(&db.equipment, &db.modules, &db.upgrades, &d));
+            let stats = design.and_then(|d| design_stats_in(db, &d));
             out.insert((owner, v.equipment.clone(), name.clone()), stats);
         }
     }
@@ -261,8 +261,7 @@ pub fn start_army(db: &Database, countries: &[Tag]) -> StartArmy {
                         continue;
                     }
                     let key = format!("{}:default", forced.equipment);
-                    let stats = default_design(&db.equipment, &forced.equipment)
-                        .and_then(|d| design_stats(&db.equipment, &db.modules, &db.upgrades, &d));
+                    let stats = default_design(&db.equipment, &forced.equipment).and_then(|d| design_stats_in(db, &d));
                     match stats {
                         Ok(design) => {
                             choice.insert(archetype, key.clone());

@@ -222,7 +222,7 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Test: `crates/data/tests/modules.rs`
 
 ### Equipment upgrades
-- Status: files load completely; how levels combine with modules is unmeasured (see "Equipment designs")
+- Status: files load completely; how levels combine with modules measured by O6 (see "Equipment designs")
 - Source: `common/units/equipment/upgrades/*.txt` (land, air, naval; 37 upgrades); wiki ("Tank designer", read
   2026-12-07) for the meaning: per level "Reliability: –1.5%", "Max Speed: +0.1 km/h".
 - Ours: `data::upgrades` keeps `max_level`, the stat keys written in the upgrade (a share per level, such as
@@ -231,35 +231,65 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Test: `crates/sim/tests/design.rs`
 
 ### Equipment designs
-- Status: **guess for the stat arithmetic**, oracle O6 prepared (`oracle/README.md`), not yet run
+- Status: **verified by oracle O6** (2026-12-09, installed game `0fd124c5`, all DLC; the game version was not noted)
+  for German light tank designs; other archetypes (aircraft, ships) unmeasured
 - Source: `documentation/effects_documentation.md`, `create_equipment_variant`: modules and upgrade levels not
   written are "inherit[ed] from the parent", `parent_version` "Default 0. If not found the default variant will be
   used", `empty` clears a slot, and without `allow_without_tech` the variant is created "once the type research
-  completes". Equipment `default_modules` and `module_add_stats_multiplier` (`common/units/equipment/*`); modules
-  (`add_stats`, `multiply_stats`); upgrades. Wiki ("Tank designer", read 2026-12-07): the chassis table shows 5.1,
-  6.3 and 7.4 km/h for chassis whose files say 4, 5 and 6 km/h, with the default gasoline engine (`add_stats`
-  `maximum_speed = 0.5`, `multiply_stats` `maximum_speed = 0.15`).
+  completes"; `design_team = mio:my_mio_token # Optional`. Equipment `default_modules` and
+  `module_add_stats_multiplier` (`common/units/equipment/*`); modules (`add_stats`, `multiply_stats`); upgrades;
+  organizations (see "Military-industrial organizations").
+- Oracle O6 (`oracle/README.md`): tank designer stats and tooltips of "Panzer I Ausf. A" and "Panzer II", division
+  designer of "Panzer-Division". The speed tooltip of Panzer I lists chassis +5.0, gasoline engine +1.3, Christie
+  suspension +1.1, armour −0.1, engine +0.5 = 7.9: the Christie share (+20%) is taken of 5.9 = 5 + 0.5 + 0.5 − 0.1, not
+  of the chassis' 5. The reliability tooltip lists chassis +95.0%, engine −7.1%, armour −1.4% (shares of 95%).
 - Ours (`sim::design`): a design is the type's default variant (its `default_modules`, no upgrades) or an earlier
   design of the same type, with the variant's modules and upgrade levels on top. Its stats are, for every stat,
-  `type value × (1 + Σ module multiply_stats + Σ level × upgrade share) + Σ module add_stats × (1 +
-  module_add_stats_multiplier of the type) + Σ level × upgrade add_stats`. Guesses: the order (shares on the type's own
-  value only, additions after; `4 × 1.15 + 0.5 = 5.1` fits the wiki, `(4 + 0.5) × 1.15 = 5.175` does not);
-  `module_add_stats_multiplier` scales module additions and not upgrades; a country's designs of one type are
-  versions 1, 2, ... in creation order; modules with `add_average_stats` are refused (no tank module uses them).
+  `(type value + Σ module add_stats × (1 + module_add_stats_multiplier of the type) + Σ level × upgrade add_stats) ×
+  (1 + Σ module multiply_stats + Σ level × upgrade share + organization bonus)`. The organization bonus is the
+  design team's `initial_trait` `equipment_bonus` when its equipment types match the design; it is one more share
+  (Panzer II, Daimler-Benz, −5% cost: 8.85 × (1 − 0.2 − 0.05) = 6.6375, shown 6.63; multiplying would give 6.72).
+- Measured (O6) and matched exactly after cutting digits: Panzer I speed 7.9 (7.965), reliability 86.4% (86.45%),
+  soft/hard attack 8/2, piercing 6, fuel use 2.25, cost 5.64 (5.6 in the production list); Panzer II speed 8.6
+  (8.64), reliability 91.0%, soft attack 15.7 (15 × 1.05, the chassis' `module_add_stats_multiplier`), hard 5.2,
+  piercing 20, hardness 80%, armour 26.1 (27.5 × 0.95), defence 2.3 (2 × (1 + 0.2 − 0.05)), fuel use 2.15, cost
+  6.63; "Panzer II Ausf. A" 6.4 in the production list (6.4875). Numbers on screen are **cut, not rounded** (7.965
+  shows 7.9; the wiki's chassis table 5.1 for 4 km/h is (4 + 0.5) × 1.15 = 5.175 cut).
+- The tank designer shows the stats of the role's battalion, not of the equipment: its breakthrough 20.8 is the
+  light tank battalion's (`light_armor` `breakthrough = 0.15`, 18.1125 × 1.15), and its HP 3.2 / 3.3 is the
+  battalion's (see "Divisions at the start"). The division designer agrees: 4 × 18.1125 × 1.15 + the rest = 112.8.
+- The prediction made before O6 (shares on the type value only, additions after; no organization bonus) was wrong:
+  it gave 7.65 km/h and cost 6.58 for Panzer I. It came from misreading the wiki's chassis table as rounded.
+- Guesses left: `module_add_stats_multiplier` scales module additions and not upgrade additions (no upgrade adds an
+  attack); a country's designs of one type are versions 1, 2, ... in creation order; a variant without
+  `design_team` keeps its parent's; organization traits other than the initial one are not counted; modules with
+  `add_average_stats` are refused (no tank module uses them).
 - Starting designs: `CountryHistory::start` runs `create_equipment_variant` with the other start effects (DLC `if`
   blocks included); a design is created when the starting technologies enable its type. A division's
   `force_equipment_variants = { <type> = { owner = X creator = Y version_name = "..." } }` carries the design of
   its `creator` (else `owner`, else its country): AFG_1936_nsb names France's "FT mod. 31" with `owner = AFG creator
   = FRA`. Without `version_name` it names an equipment type (`infantry_equipment_0 = { owner = "SOV" }`), used
   instead of the newest one (its default variant if it takes modules).
-- Prediction for O6 (installed game `0fd124c5`, all DLC), GER "Panzer I Ausf. A" (`light_tank_chassis_1`, heavy
-  machine gun, one-man turret, Christie suspension, riveted armour, gasoline engine, radio; engine upgrade 5, armour
-  upgrade 1): speed 7.65 km/h, reliability 86.45%, soft attack 8, hard attack 2, piercing 6, breakthrough 10.25,
-  defense 2, armour 17.5, hardness 80%, fuel use 2.25, production cost 6.58.
+- Open: the division designer shows the Panzer-Division with Panzer II, while its order of battle gives the
+  divisions Panzer I: which design a template shows (probably the newest) is a designer question, not a division
+  one, and is not modelled.
 - Not modelled: tank roles (tank destroyer, SP artillery: role modifiers by sub-unit),
   `module_multiply_stats_multiplier` (no base game file uses it), module count limits and slot rules (designs are
-  taken as written), `scaled_by_reliability`, technology bonuses to designs.
-- Test: `crates/sim/tests/design.rs`, `crates/sim/src/design.rs`
+  taken as written), technology bonuses to designs.
+- Test: `crates/sim/tests/design.rs` (`oracle_o6_tank_designs` checks every value above), `crates/sim/src/design.rs`
+
+### Military-industrial organizations
+- Status: partial (what designs need)
+- Source: `common/military_industrial_organization/organizations/_documentation.md` (shipped with the game): an
+  organization that `include`s another reuses every part ("there are no load order constriction when using
+  include"); an `initial_trait` in the including one overrides only the parts it fills ("the rest will keep the
+  original values"); `delete_included_values` empties parts; the initial trait "is unlocked from the start, and the
+  bonuses applies directly"; `equipment_type` lists archetypes, categories or equipment groups.
+- Ours: `data::mio` reads `include`, `equipment_type`, `delete_included_values` and the `initial_trait`'s
+  `limit_to_equipment_type` and `equipment_bonus`, and resolves `include` chains. Trait trees, triggers, research
+  bonuses and policies are deferred. Verified by O6 for `GER_daimler_benz_organization` (includes
+  `generic_tank_organization`: −5% armour, defence and cost).
+- Test: `crates/sim/tests/design.rs`
 
 ### Orders of battle (history/units)
 - Status: verified (files load completely)
@@ -623,6 +653,16 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   organisation 30.0, recovery rate 0.20, suppression 1.5, weight 0.6, supply use 0.22, average reliability 85.0%,
   soft attack 19.0, hard attack 2.0, defense 27.5, breakthrough 8.0, armor 0.0, piercing 4.7, entrenchment 0.0,
   width 2, manpower 1300, training time 120, equipment: artillery 12, infantry equipment 100.
+- Oracle O6: the division designer (Germany, 1936.1.1, all DLC) showed "Panzer-Division" (4 light tank battalions
+  with Panzer II, 2 motorized; engineer, recon and artillery support) as speed 8.6, HP 72.6, organisation 22.2,
+  soft attack 92.9, hard attack 25.1, defense 102.9, breakthrough 112.8, armor 17.4, piercing 14.7, hardness 56.6%,
+  width 12. All match (`oracle_o6_tank_designs`) once two rules are added: a sub-unit with `transport` takes its
+  speed from that equipment only (the motorized battalions move at their trucks' 12 km/h, not their rifles' 4; the
+  division's 8.6 is the tanks'), and equipment `scaled_by_reliability` stats count times the equipment's
+  reliability (up to 100%): a battalion's HP is its own `max_strength` plus the equipment's scaled `max_strength`
+  times `1 + own max_strength`. That gives 2 + 0.5 × 0.91 × 3 = 3.365 for a Panzer II battalion (designer 3.3,
+  division 67.2 + 4 × 1.365 = 72.66) and the three values of the 1.19 patch notes (2 → 3.5, 0.5 → 1.25,
+  0.1 → 0.65 at 100%); the 100% cap is read from their wording "For 100%+ Reliability".
 - Ours: `sim::division`. A battalion takes each needed equipment type's stats once (not times the amount), sums
   them over the types and applies `1 + modifier`; `battalion_mult` with `add = yes` adds its value to every
   battalion of the category (engineer: 2 + 9 × 0.2 = 3.8 entrenchment, O3); the division sums attacks, defense,
@@ -634,10 +674,11 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - **Display:** the designer truncates to the decimals it shows: piercing 0.4 × 5 + 0.6 × 45/11 = 4.4545 is shown as
   4.4 (O3), and O3b rules out the other explanation (a line-only average). Inferred from one value.
 - **Guesses:** `battalion_mult` without `add = yes` multiplies by `1 + N`; that with several equipment types the
-  slowest sets the speed and the hardest sets the hardness; that the equipment amount does not scale stats.
+  slowest sets the speed (when no `transport` is written) and the hardest sets the hardness; that the equipment
+  amount does not scale stats.
   O3 does not tell whether Germany's 1936 technologies change these numbers (none of the values differ from the
   no-technology computation). **Not computed yet:** technology, doctrine and country modifiers (M5),
-  `regimental_support`, reliability, recovery rate, training time, equipment totals, experience.
+  `regimental_support`, average reliability, recovery rate, training time, equipment totals, experience.
 - Test: `crates/sim/tests/division.rs` (asserts the O3 and O3b values with the designer's truncation)
 
 ### Land combat resolution
