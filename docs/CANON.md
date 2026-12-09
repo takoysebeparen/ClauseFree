@@ -678,7 +678,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   amount does not scale stats.
   O3 does not tell whether Germany's 1936 technologies change these numbers (none of the values differ from the
   no-technology computation). **Not computed yet:** technology, doctrine and country modifiers (M5),
-  `regimental_support`, average reliability, recovery rate, training time, equipment totals, experience.
+  `regimental_support`, training time, equipment totals, experience. Recovery rate and average reliability: see
+  "Organisation regain".
 - Test: `crates/sim/tests/division.rs` (asserts the O3 and O3b values with the designer's truncation)
 
 ### Land combat resolution
@@ -1281,13 +1282,44 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
     lower id); entering an enemy-controlled province takes control of it (`World::province_control`; the state
     controllers and the political map do not follow yet) and costs `ORG_LOSS_FACTOR_ON_CONQUER` of full
     organisation.
-- Not modelled yet: organisation lost while moving (`HOURLY_ORG_MOVEMENT_IMPACT = -0.2`) and regained at rest (they
-  belong together), rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather, fuel, attrition, strategic
+- Organisation while moving and at rest: see "Organisation regain" (oracle O7).
+- Not modelled yet: rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather, fuel, attrition, strategic
   redeployment, naval transport, the empty-type adjacencies with rules (7, triggers), `LAND_SPEED_MODIFIER = 0.05`
   ("basic speed control", its use unknown: if it scales speed, our times are off by a constant factor, which O5
   will show).
 - Test: `crates/sim/src/movement.rs` (line tracing, paths), `crates/sim/tests/slice.rs`,
   `crates/sim/tests/slice_real.rs` (the graph is symmetric, every starting division stands on it)
+
+### Organisation regain
+- Status: **verified** by oracle O7 (2026-12-09, `0fd124c5`, all DLC) for six-battalion infantry at infrastructure
+  2, 3 and 4, at rest and marching; the edges of the low/high bands and a negative sum are guesses
+- Source: the game's tooltip on a division's organisation bar (selection panel, "Hourly Recovery", localisation
+  `MORALE_TITLE`, `ORG_REGAIN_INFRA2`, `LOW_ORG_REGAIN`, `HIGH_ORG_REGAIN`) and hourly readings of organisation (shown
+  cut to whole numbers) over about 120 hours, `oracle/README.md` O7. Defines (`NMilitary`): `INFRA_ORG_IMPACT = 0.5`,
+  `RELIABILITY_ORG_REGAIN = -0.3`, `RELIABILITY_ORG_MOVING = -1.0`, `HOURLY_ORG_MOVEMENT_IMPACT = -0.2`,
+  `FASTER_ORG_REGAIN_LEVEL = 0.25` / `_MULT = 1.0`, `SLOWER_ORG_REGAIN_LEVEL = 0.80` / `_MULT = -0.5`. The recovery
+  stat's own description: "How much extra organization can be regained hourly when not in combat".
+- Behaviour: each hour out of battle a division gains `recovery × (1 + terms)`, the terms added:
+  infrastructure `INFRA_ORG_IMPACT × (level / 5 − 0.5)` (seen −5%, +5%, +15% at 2, 3, 4); reliability
+  `RELIABILITY_ORG_REGAIN × (1 − reliability)` at rest (−3% at 90%) but `RELIABILITY_ORG_MOVING × (1 − reliability)`
+  while moving (−10%); moving `HOURLY_ORG_MOVEMENT_IMPACT` (−20%); +100% below 25% of full organisation; −50% above
+  80%. Tooltips: 0.336 (Warsaw, 45/60), 0.606 (Kielce, 9/60), 0.126 (Polesie, 60/60), 0.045 (Polesie, marching,
+  60/60). The band is chosen by the level at the start of the hour (14.63 → 15.26, then 0.336 an hour). Despite the
+  define's comment ("how much org is lost every hour while moving") moving only lowers the regain: a division at
+  60/60 marched 32 hours and stayed 60/60; zeroed while marching through Kielce it gained 0.525 an hour (4 after 9 h,
+  11 after 22 h). The recovery rate is the average `default_morale` (O3 0.28, O3b 0.20); the average reliability is
+  the mean over battalions of each battalion's mean over its equipment types, whatever the amounts (O3 88.6%, O3b
+  85.0%; weighting by amounts would give 89.6% and 88.9%).
+- Ours (`sim::organisation`, system `OrgRegain`, after movement and combat each hour): the same formula with the
+  state's starting infrastructure; organisation kept within 0 and full.
+- Guesses: strictly below 25% and strictly above 80% (the edges were not hit exactly); the sum is not clamped, so it
+  can turn negative (only below infrastructure 1 at high organisation while moving); every attacker and defender
+  listed in a battle counts as in combat, also those waiting for their turn in our one-pair battles; reliability
+  above 100% counts as a bonus; a battalion without equipment counts 100%; the order of regain within the hour.
+- Not modelled: supply (`OUT_OF_SUPPLY_MORALE`), modifiers (`army_org_regain`, `local_org_regain`,
+  `army_morale_factor`), recent paradrops, reliability bonuses of support companies.
+- Test: `crates/sim/src/organisation.rs` (tooltips and every hourly reading of O7), `crates/sim/tests/organisation.rs`
+  (O7 on game data), `crates/sim/tests/division.rs` (O3/O3b recovery and reliability), `crates/sim/tests/slice.rs`
 
 ### Map rendering
 - Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses

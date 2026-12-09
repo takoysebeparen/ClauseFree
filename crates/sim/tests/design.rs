@@ -198,4 +198,7 @@ fn oracle_o6_tank_designs() {
     assert_eq!(shown(d.piercing, 1), "14.7");
     assert_eq!(pct(d.hardness), "56.6");
     assert_eq!(shown(d.combat_width, 0), "12");
+    // Also shown by O6, checked once organisation regain needed them (O7).
+    assert_eq!(shown(d.recovery, 2), "0.27");
+    assert_eq!(pct(d.reliability), "86.9");
 }

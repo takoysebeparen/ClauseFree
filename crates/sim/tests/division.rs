@@ -111,6 +111,11 @@ fn division_stats_from_game_data() {
     shown(s.manpower, "9600");
     // 0.4 × 5 + 0.6 × 45 / 11 = 4.4545..., shown as 4.4.
     shown(s.piercing, "4.4");
+    // Recovery rate: the average default_morale, (9 × 0.3 + 0.3 + 0.1) / 11 = 0.2818.
+    shown(s.recovery, "0.28");
+    // Average reliability: each battalion the mean of its equipment types (engineer: rifles 90%, support equipment
+    // 80%: 85%), then the mean of the battalions: (9 × 0.9 + 0.85 + 0.8) / 11 = 88.64%.
+    shown(s.reliability * Fixed::from_int(100), "88.6");
 
     // Oracle scenario O3b: one infantry battalion and artillery support (Germany, 1936.1.1). Piercing 4.7 shows the
     // average includes support companies (line battalions only would give 4.4).
@@ -132,6 +137,8 @@ fn division_stats_from_game_data() {
     shown(s.entrenchment, "0.0");
     shown(s.combat_width, "2");
     shown(s.manpower, "1300");
+    shown(s.recovery, "0.20");
+    shown(s.reliability * Fixed::from_int(100), "85.0");
 
     // Missing equipment is an error, not a panic.
     let none = EquipmentChoice::new();

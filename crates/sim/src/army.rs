@@ -385,6 +385,8 @@ impl StateHash for BattalionStats {
             self.initiative,
             self.weight,
             self.supply_consumption,
+            self.recovery,
+            self.reliability,
         ] {
             v.hash_into(h);
         }
@@ -414,6 +416,8 @@ impl StateHash for DivisionStats {
             self.initiative,
             self.weight,
             self.supply_consumption,
+            self.recovery,
+            self.reliability,
         ] {
             v.hash_into(h);
         }

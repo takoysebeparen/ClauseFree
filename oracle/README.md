@@ -46,6 +46,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O2j | Does experience gained in battle raise the attacker's damage? Does the trained attacker's extra resistance grow with its level? | **done 2026-12-01**: gained experience does not raise the attacker's damage; breakthrough tooltip normal (18.0); experienced sides stronger than the model |
 | O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **done 2026-12-01**: tooltips show both on attack and breakthrough, multiplied; the defender's loss follows the attack factor; duration barely moves with terrain, −7% with a river (not explained) |
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
+| O7 | Organisation regained at rest and while marching | **done 2026-12-09**: `recovery × (1 + infrastructure + reliability + moving + low/high)`, from the game's "Hourly Recovery" tooltip and hourly readings; marching only lowers the regain |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 | M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **done 2026-12-02**: 8 shots in `target/m6/original/`; the map wraps; terrain map mode keeps the political colours (see below) |
@@ -461,6 +462,53 @@ Division speed comes from `transport` equipment. With these rules every number a
 (`crates/sim/tests/design.rs`, `oracle_o6_tank_designs`); see `docs/CANON.md`, "Equipment designs" and "Division
 stats". Not used: recovery, recon, suppression, weight, supply, average reliability, entrenchment, costs (not
 computed by ClauseFree yet).
+
+### O7: organisation regained at rest and while marching (milestone M8)
+
+Question: how fast a division regains organisation out of battle, and what `HOURLY_ORG_MOVEMENT_IMPACT = -0.2`
+("how much org is lost every hour while moving") does. The wiki says only that divisions not in combat regain "at a
+fixed rate" plus their recovery rate.
+
+Setup (run by Claude through computer use on 2026-12-09, installed game 1.20.1 `0fd124c5`, oracle playset, all
+DLC, not Ironman, difficulty normal):
+
+1. Install `history/units/CF_ORACLE_O7.txt` (three divisions "CF Oracle O7 INF6": six infantry battalions, no
+   support, as in O2) before starting the game.
+2. New 1936 game as Poland (POL), paused. Console: `eval_effect load_oob = CF_ORACLE_O7` creates A (province 402,
+   state Poland, infrastructure 4), B (6546, Polesie, 2) and C (467, Poland, 4). Division details: organisation 60,
+   recovery rate 0.30, average reliability 90%, speed 4 km/h.
+3. Select a division and type `damage_units 60 0`: its organisation becomes 0. Run at speed 1 and pause about every
+   hour; read the organisation from the tooltip of the division's row in the selection panel ("Organisation: x/60",
+   cut to a whole number) and the time from the top bar.
+4. The tooltip of the **organisation bar** at the left of that row shows "Hourly Recovery" with its terms. Read it for
+   divisions at rest and marching, in states of different infrastructure.
+5. `teleport` switches on a teleport tool (a right click then moves the selected division at once); type `teleport`
+   again to switch it off. A move order into the division's own province cancels its order.
+
+Pitfalls: starting `hoi4.exe` and then bringing "Hoi4" to the front through computer use started a second game; the
+helper `tools/m1_window.ps1` acts on the first `hoi4` process, so close the extra one. In that session clicks on the
+right third of the screen did nothing; scroll the camera with the mouse at the screen edge instead.
+
+**Done 2026-12-09.** Tooltips ("Hourly Recovery"):
+
+| division, place | organisation | terms | hourly |
+|---|---|---|---|
+| A, Warsaw (infra 4), resting | 45/60 | 0.30 × (1 + infrastructure 15% − reliability 3%) | +0.336 |
+| C, Kielce (infra 3), resting | 9/60 | 0.30 × (1 + 5% − 3% + low organisation 100%) | +0.606 |
+| B, Polesie (infra 2), resting | 60/60 | 0.30 × (1 − 5% − 3% − high organisation 50%) | +0.126 |
+| B, Polesie, marching | 60/60 | 0.30 × (1 − 5% − reliability 10% − moving 20% − 50%) | +0.045 |
+
+Hourly readings (hours after `damage_units`): A from 1 January 12:00 in Warsaw: 1 h 0, 5 h 3, 9 h 5, 17 h 10,
+32 h 17, 54 h 25, 56–58 h 26, 59–61 h 27, 62–64 h 28, 65–67 h 29, 68–69 h 30, 96–97 h 39, 98–100 h 40, 101–103 h
+41, 104–105 h 42, 110 h 44, 115 h 45. C zeroed in Warsaw on 4 January 9:00: 1 h 0, 2–3 h 1, 4 h 2, 5–6 h 3, 7 h 4,
+13 h 8, 19–20 h 12, 21–22 h 13, 23 h 14, 24–26 h 15, 27 h 16. C zeroed while marching through Kielce: 9 h 4, 22 h
+11. C marching at 60/60 for 32 hours stayed 60/60. C zeroed resting in Kielce: 1 h 0, 2–3 h 1, 4 h 2, 5–6 h 3,
+11 h 6, 16 h 9.
+
+Result: every reading follows `recovery × (1 + terms)` with the terms of the tooltips (0.636 and 0.336 an hour in
+Warsaw, 0.525 marching in Kielce, 0.606 resting in Kielce); moving lowers the regain and never removed organisation
+here. See `docs/CANON.md`, "Organisation regain"; tests `crates/sim/src/organisation.rs`,
+`crates/sim/tests/organisation.rs`.
 
 ### M1: reference screenshots of the map (milestone M6)
 

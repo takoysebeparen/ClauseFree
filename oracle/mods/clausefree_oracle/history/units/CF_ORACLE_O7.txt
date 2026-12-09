@@ -1,0 +1,44 @@
+# ClauseFree oracle scenario O7: organisation regained at rest and lost while moving (milestone M8).
+# Loaded into Poland's own army during a 1936 game with the console (`eval_effect load_oob = CF_ORACLE_O7` while
+# playing POL); see oracle/README.md, O7. Three divisions of six infantry battalions, no support companies (the same
+# template as O2), all on plains (map/definition.csv) inside Poland, at peace:
+# - A in province 402 (state 10 Poland, infrastructure 4): regain at rest;
+# - B in province 6546 (state 94 Polesie, infrastructure 2): regain at rest with lower infrastructure;
+# - C in province 467 (state 10 Poland, infrastructure 4): ordered to march, organisation lost while moving.
+
+division_template = {
+	name = "CF Oracle O7 INF6"
+
+	regiments = {
+		infantry = { x = 0 y = 0 }
+		infantry = { x = 0 y = 1 }
+		infantry = { x = 0 y = 2 }
+		infantry = { x = 1 y = 0 }
+		infantry = { x = 1 y = 1 }
+		infantry = { x = 1 y = 2 }
+	}
+}
+
+units = {
+	division = {
+		name = "CF O7 A"
+		location = 402
+		division_template = "CF Oracle O7 INF6"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+	division = {
+		name = "CF O7 B"
+		location = 6546
+		division_template = "CF Oracle O7 INF6"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+	division = {
+		name = "CF O7 C"
+		location = 467
+		division_template = "CF Oracle O7 INF6"
+		start_experience_factor = 0
+		start_equipment_factor = 1
+	}
+}

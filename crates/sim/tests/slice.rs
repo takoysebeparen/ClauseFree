@@ -10,6 +10,7 @@ use sim::command::{Outcome, Rejection};
 use sim::division::DivisionStats;
 use sim::land_combat::{CombatRules, Guesses};
 use sim::movement::{Edge, MovementRules, Network, Node};
+use sim::organisation::OrgRules;
 use sim::time::GameTime;
 use sim::{Command, CommandKind, Issuer, Rules, Simulation, World, slice_systems};
 
@@ -74,9 +75,26 @@ fn rules() -> Rules {
         edges.sort_by_key(|e| e.to);
         network.nodes.insert(p(id), Node { centre: (0, 0), terrain_attack: Fixed::ZERO, infrastructure_gap: 0, edges });
     }
-    Rules { combat: Some(combat), guesses: Guesses::best_fit(), movement: Some(movement), network }
+    let organisation = OrgRules {
+        infrastructure_impact: f("0.5"),
+        reliability_at_rest: f("-0.3"),
+        reliability_moving: f("-1.0"),
+        moving: f("-0.2"),
+        low_level: f("0.25"),
+        low_bonus: f("1.0"),
+        high_level: f("0.80"),
+        high_penalty: f("-0.5"),
+    };
+    Rules {
+        combat: Some(combat),
+        guesses: Guesses::best_fit(),
+        movement: Some(movement),
+        organisation: Some(organisation),
+        network,
+    }
 }
 
+/// Infantry without a recovery rate, so that the tests of movement and battles see no regain.
 fn infantry() -> DivisionStats {
     DivisionStats {
         soft_attack: f("36"),
@@ -282,6 +300,85 @@ fn a_beaten_attacker_gives_up() {
     assert!(d1.movement.is_none());
     assert!(sim.world().battles.is_empty());
     assert_eq!(location(&sim, 2), Some(p(3)));
+}
+
+/// The world of [`world`] with O7's infantry (recovery 0.30, reliability 90%) and a network whose infrastructure is
+/// 4 of 5 everywhere.
+fn recovering_world(seed: u64) -> (World, Rules) {
+    let mut w = world(seed);
+    for t in &mut w.templates {
+        t.stats.recovery = f("0.3");
+        t.stats.reliability = f("0.9");
+    }
+    let mut rules = rules();
+    rules.network.infrastructure_max = 5;
+    for n in rules.network.nodes.values_mut() {
+        n.infrastructure_gap = 1;
+    }
+    (w, rules)
+}
+
+fn organisation(sim: &Simulation, id: u32) -> Fixed {
+    sim.world().divisions[&DivisionId(id)].organisation
+}
+
+#[test]
+fn a_resting_division_regains_organisation() {
+    let (mut w, rules) = recovering_world(1);
+    w.divisions.get_mut(&DivisionId(1)).unwrap_or_else(|| panic!("division 1")).organisation = Fixed::ZERO;
+    let mut sim = Simulation::with_rules(w, rules);
+    for system in slice_systems() {
+        sim.add_system(system);
+    }
+    // 0.3 × (1 + 15% − 3% + 100%) = 0.636 an hour below a quarter of 60.
+    sim.run_hours(1);
+    assert_eq!(organisation(&sim, 1), f("0.636"));
+    sim.run_hours(23);
+    assert_eq!(organisation(&sim, 1), f("15.264"));
+    // Then 0.336 an hour up to 80%, 0.186 above, never past full.
+    sim.run_hours(1);
+    assert_eq!(organisation(&sim, 1), f("15.6"));
+    sim.run_hours(24 * 20);
+    assert_eq!(organisation(&sim, 1), f("60"));
+}
+
+#[test]
+fn a_marching_division_regains_less() {
+    let (mut w, rules) = recovering_world(1);
+    w.divisions.get_mut(&DivisionId(1)).unwrap_or_else(|| panic!("division 1")).organisation = Fixed::ZERO;
+    let mut sim = Simulation::with_rules(w, rules);
+    for system in slice_systems() {
+        sim.add_system(system);
+    }
+    order(&mut sim, CommandKind::Move { division: DivisionId(1), target: p(2) });
+    // Moving at 0 organisation: 0.3 × (1 + 15% − 10% − 20% + 100%) = 0.555.
+    sim.run_hours(1);
+    assert!(sim.world().divisions[&DivisionId(1)].movement.is_some());
+    assert_eq!(organisation(&sim, 1), f("0.555"));
+}
+
+#[test]
+fn a_division_in_battle_regains_nothing() {
+    // The same battle with and without the regain system: while it lasts, both sides lose exactly the same.
+    let run = |with_regain: bool| {
+        let (mut w, rules) = recovering_world(7);
+        w.divisions.get_mut(&DivisionId(1)).unwrap_or_else(|| panic!("division 1")).location = p(2);
+        let mut sim = Simulation::with_rules(w, rules);
+        for system in slice_systems() {
+            if with_regain || system.name() != "organisation regain" {
+                sim.add_system(system);
+            }
+        }
+        order(&mut sim, CommandKind::DeclareWar { attacker: tag("AAA"), defender: tag("BBB") });
+        sim.run_hours(1);
+        order(&mut sim, CommandKind::Move { division: DivisionId(1), target: p(3) });
+        sim.run_hours(5);
+        assert!(sim.world().battles.contains_key(&p(3)), "the battle still goes on");
+        (organisation(&sim, 1), organisation(&sim, 2))
+    };
+    let with = run(true);
+    assert!(with.0 < f("60") && with.1 < f("60"), "both sides lost organisation: {with:?}");
+    assert_eq!(with, run(false));
 }
 
 #[test]

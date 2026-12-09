@@ -104,7 +104,8 @@ fn main() -> ExitCode {
         w.divisions.get(&id).and_then(|d| w.templates.get(d.template.0 as usize)).map(|t| {
             let s = &t.stats;
             format!(
-                "{} {:?}: soft {} hard {} def {} brk {} hp {} org {} speed {:?} width {} battalions {}",
+                "{} {:?}: soft {} hard {} def {} brk {} hp {} org {} recovery {} reliability {} speed {:?} width {} \
+                 battalions {}",
                 t.owner.as_str(),
                 t.name,
                 s.soft_attack,
@@ -113,6 +114,8 @@ fn main() -> ExitCode {
                 s.breakthrough,
                 s.hp,
                 s.organisation,
+                s.recovery,
+                s.reliability,
                 s.speed.map(|v| v.to_string()),
                 s.combat_width,
                 s.battalions.len()
@@ -120,9 +123,10 @@ fn main() -> ExitCode {
         })
     };
     println!("  attacker template {}", stats(&world, attacker).unwrap_or_default());
-    for (id, d) in world.divisions.iter().filter(|(_, d)| d.location == target) {
+    let defenders: Vec<DivisionId> =
+        world.divisions.iter().filter(|(_, d)| d.location == target).map(|(id, _)| *id).collect();
+    for id in &defenders {
         println!("  defender {} template {}", id.0, stats(&world, *id).unwrap_or_default());
-        let _ = d;
     }
 
     let mut sim = Simulation::with_rules(world, rules);
@@ -159,6 +163,9 @@ fn main() -> ExitCode {
         println!("command {:?}: {:?}", line.command.kind, line.outcome);
     }
     println!("attacker now: {}", name(attacker, sim.world()));
+    for id in &defenders {
+        println!("defender now: {}", name(*id, sim.world()));
+    }
     println!("hash {:016x} ({:.1?} for {days} days)", sim.hash(), running.elapsed());
     ExitCode::SUCCESS
 }

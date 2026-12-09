@@ -24,9 +24,11 @@ recorded in `CANON.md`.
    3. equipment designs (`create_equipment_variant` with modules and upgrades): **first version 2026-12-07**
       (`sim::design`), 1378 divisions, 43 left out; **arithmetic measured by oracle O6 on 2026-12-09** (shares on the
       sum, the design team's organization bonus; also division speed from `transport` and HP from reliability);
-   4. organisation lost while moving and regained at rest (defines `HOURLY_ORG_MOVEMENT_IMPACT`, `INFRA_ORG_IMPACT`,
-      sub-unit `default_morale`; wiki "Organization" to read first). Without regain a beaten division stays at 0
-      organisation for good;
+   4. organisation regained at rest and while marching: **done and measured 2026-12-09** by oracle O7
+      (`sim::organisation`): `recovery × (1 + infrastructure + reliability + moving + low/high)`, from the game's
+      "Hourly Recovery" tooltip and hourly readings; `HOURLY_ORG_MOVEMENT_IMPACT` lowers the regain by 20%, it does
+      not remove organisation. Divisions now carry their recovery rate and average reliability (checked against
+      O3, O3b and O6);
    5. oracle O5: how long an infantry division takes to cross known provinces (plains, forest, a diagonal, low
       infrastructure, an attack), to test the movement guesses and the unknown `LAND_SPEED_MODIFIER`;
    6. state control following province control, so that the political map shows conquests;
@@ -54,8 +56,10 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
 - Divisions: stats without technology, doctrine or country modifiers, so battles between small 1936 divisions are
   slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 43 divisions are left out
   (`World::from_database_reported`); tank designs match O6 for light tanks, other archetypes are unmeasured.
-- Movement: no organisation loss or regain, rivers, supply, weather, attrition, strategic redeployment, naval
-  transport, military access or allies; the speed scale is unmeasured.
+- Movement: no rivers, supply, weather, attrition, strategic redeployment, naval transport, military access or
+  allies; the speed scale is unmeasured.
+- Organisation regain: no supply penalty or modifiers (technology, doctrine, ideas); the edges of the 25%/80% bands
+  are guesses.
 - Wars have no goals, sides or peace; any command issuer may order any division.
 - The political map still colours states by their starting controller.
 - Speed of the code itself: finding the divisions in a province scans every division (fine for 1378; an index by

@@ -7,6 +7,7 @@ use map::ProvinceMap;
 
 use crate::land_combat::{CombatError, CombatRules, Guesses};
 use crate::movement::{MissingDefine, MovementRules, Network, NetworkReport};
+use crate::organisation::OrgRules;
 
 /// Read-only inputs of the systems and commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub struct Rules {
     pub guesses: Guesses,
     /// `None`: divisions do not move.
     pub movement: Option<MovementRules>,
+    /// `None`: divisions do not regain organisation.
+    pub organisation: Option<OrgRules>,
     pub network: Network,
 }
 
@@ -25,13 +28,20 @@ pub struct Rules {
 pub struct RulesReport {
     pub combat: Option<CombatError>,
     pub movement: Option<MissingDefine>,
+    pub organisation: Option<MissingDefine>,
     pub network: NetworkReport,
 }
 
 impl Default for Rules {
-    /// No combat, no movement, no provinces: for worlds that only keep the clock and the political map.
+    /// No combat, no movement, no regain, no provinces: for worlds that only keep the clock and the political map.
     fn default() -> Rules {
-        Rules { combat: None, guesses: Guesses::best_fit(), movement: None, network: Network::default() }
+        Rules {
+            combat: None,
+            guesses: Guesses::best_fit(),
+            movement: None,
+            organisation: None,
+            network: Network::default(),
+        }
     }
 }
 
@@ -41,8 +51,9 @@ impl Rules {
         let mut report = RulesReport::default();
         let combat = CombatRules::from_defines(&db.defines).map_err(|e| report.combat = Some(e)).ok();
         let movement = MovementRules::from_defines(&db.defines).map_err(|e| report.movement = Some(e)).ok();
+        let organisation = OrgRules::from_defines(&db.defines).map_err(|e| report.organisation = Some(e)).ok();
         let (network, network_report) = Network::build(db, map);
         report.network = network_report;
-        (Rules { combat, guesses: Guesses::best_fit(), movement, network }, report)
+        (Rules { combat, guesses: Guesses::best_fit(), movement, organisation, network }, report)
     }
 }

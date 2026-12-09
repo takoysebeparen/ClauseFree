@@ -30,6 +30,7 @@ pub mod division;
 pub mod hash;
 pub mod land_combat;
 pub mod movement;
+pub mod organisation;
 pub mod parallel;
 pub mod rng;
 pub mod rules;
@@ -60,10 +61,10 @@ pub trait System: Send + Sync {
     fn run(&self, world: &mut World, rules: &Rules);
 }
 
-/// The systems of the playable slice, in the order they run each hour: movement (which opens battles), then land
-/// combat. The order is our choice; the original's is unmeasured.
+/// The systems of the playable slice, in the order they run each hour: movement (which opens battles), land combat,
+/// then organisation regain. The order is our choice; the original's is unmeasured.
 pub fn slice_systems() -> Vec<Box<dyn System>> {
-    vec![Box::new(movement::Marching), Box::new(battle::LandCombat)]
+    vec![Box::new(movement::Marching), Box::new(battle::LandCombat), Box::new(organisation::OrgRegain)]
 }
 
 /// What one step did.

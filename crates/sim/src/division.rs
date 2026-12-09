@@ -15,8 +15,12 @@
 //!   the rest on the average), hardness (average of the line battalions) and speed (the slowest battalion that
 //!   affects speed).
 //!
+//! Recovery rate (average `default_morale`) and reliability (average over the battalions of each battalion's average
+//! over its equipment types, O3/O3b) feed organisation regain ([`crate::organisation`], oracle O7).
+//!
 //! Not applied yet: technology, doctrine and country modifiers (they need the script layer, M5), terrain blocks,
-//! reliability, recovery rate, experience. `battalion_mult` keys that are none of the stats here are ignored.
+//! reliability bonuses of support companies, experience. `battalion_mult` keys that are none of the stats here are
+//! ignored.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -72,6 +76,11 @@ pub struct BattalionStats {
     pub initiative: Fixed,
     pub weight: Fixed,
     pub supply_consumption: Fixed,
+    /// `default_morale`: organisation regained an hour, before the regain's modifiers ([`crate::organisation`]).
+    pub recovery: Fixed,
+    /// Average `reliability` of the needed equipment types, each type once whatever the amount (O3: an engineer
+    /// company with rifles at 90% and support equipment at 80% counts 85%); 1 without equipment (guess).
+    pub reliability: Fixed,
     /// `affects_speed = no` support companies do not slow the division.
     pub affects_speed: bool,
 }
@@ -98,6 +107,12 @@ pub struct DivisionStats {
     pub initiative: Fixed,
     pub weight: Fixed,
     pub supply_consumption: Fixed,
+    /// Recovery rate: the average `default_morale` of the battalions and companies (O7: the game's tooltip, "6 ×
+    /// Infantry +0.30, average base value 0.30").
+    pub recovery: Fixed,
+    /// Average reliability: the mean of the battalions' and companies' [`BattalionStats::reliability`] (O3: 88.6%,
+    /// O3b: 85.0%; an average weighted by the amounts would give 89.6% and 88.9%).
+    pub reliability: Fixed,
     /// Line battalions (`regiments`) and support companies, in template order.
     pub battalions: Vec<BattalionStats>,
 }
@@ -165,6 +180,8 @@ pub fn battalion_with(
     let mut speed: Option<Fixed> = None;
     let mut hardness = Fixed::ZERO;
     let mut hp_from_equipment = Fixed::ZERO;
+    let mut reliability_sum = Fixed::ZERO;
+    let mut types = 0;
     for (archetype, _amount) in &def.need {
         let chosen = choice.get(archetype).ok_or_else(|| DivisionError::NoEquipmentChosen {
             sub_unit: sub_unit.to_string(),
@@ -194,13 +211,17 @@ pub fn battalion_with(
         // `scaled_by_reliability` (the base game uses it only for `max_strength = 0.5` of tank chassis): the value
         // times the reliability, which counts up to 100% ("For 100%+ Reliability tanks it should increase the HP of
         // Light/Medium/Heavy/... Armor to 3.5 HP from 2 HP", 1.19 patch notes; the cap is read from that phrase).
-        let reliability = eq.number("reliability").unwrap_or(Fixed::ONE).min(Fixed::ONE);
+        let own_reliability = eq.number("reliability").unwrap_or(Fixed::ONE);
+        let reliability = own_reliability.min(Fixed::ONE);
         for (k, v) in &eq.scaled_by_reliability {
             if k == "max_strength" {
                 hp_from_equipment += *v * reliability;
             }
         }
+        reliability_sum += own_reliability;
+        types += 1;
     }
+    let reliability = reliability_sum.checked_div(Fixed::from_int(types)).unwrap_or(Fixed::ONE);
 
     let modified = |i: usize| from_equipment[i] * (Fixed::ONE + own(def, EQUIPMENT_KEYS[i]));
     let speed = speed.map(|s| s * (Fixed::ONE + own(def, "maximum_speed")));
@@ -230,6 +251,8 @@ pub fn battalion_with(
         initiative: own(def, "initiative"),
         weight: own(def, "weight"),
         supply_consumption: own(def, "supply_consumption"),
+        recovery: own(def, "default_morale"),
+        reliability,
         affects_speed,
     })
 }
@@ -319,6 +342,8 @@ pub fn division_with(
         initiative: sum(|b| b.initiative),
         weight: sum(|b| b.weight),
         supply_consumption: sum(|b| b.supply_consumption),
+        recovery: average(sum(|b| b.recovery)),
+        reliability: average(sum(|b| b.reliability)),
         battalions: all,
     })
 }
@@ -344,6 +369,7 @@ fn stat_mut<'a>(b: &'a mut BattalionStats, key: &str) -> Option<&'a mut Fixed> {
         "initiative" => &mut b.initiative,
         "weight" => &mut b.weight,
         "supply_consumption" => &mut b.supply_consumption,
+        "default_morale" => &mut b.recovery,
         "maximum_speed" => return b.speed.as_mut(),
         _ => return None,
     })

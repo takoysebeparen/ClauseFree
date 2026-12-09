@@ -23,9 +23,12 @@
 //! - entering a province of a country at war with the division's owner takes control of it and costs
 //!   `ORG_LOSS_FACTOR_ON_CONQUER` of full organisation.
 //!
-//! Not modelled yet: rivers (`RIVER_CROSSING_SPEED_PENALTY*`), organisation lost while moving and regained at rest
-//! (`HOURLY_ORG_MOVEMENT_IMPACT`; they belong together), supply, weather, fuel, attrition, strategic redeployment,
-//! naval transport, military access and allies, `LAND_SPEED_MODIFIER` ("basic speed control", meaning unknown).
+//! Organisation regained at rest and the smaller regain while marching (`HOURLY_ORG_MOVEMENT_IMPACT`) are
+//! [`crate::organisation`]'s, measured by oracle O7.
+//!
+//! Not modelled yet: rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather, fuel, attrition, strategic
+//! redeployment, naval transport, military access and allies, `LAND_SPEED_MODIFIER` ("basic speed control", meaning
+//! unknown).
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -90,6 +93,9 @@ pub struct Node {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Network {
     pub nodes: BTreeMap<ProvinceId, Node>,
+    /// The highest infrastructure level a state may have (`state_max` of the building marked
+    /// `infrastructure = yes`); 0 when unknown.
+    pub infrastructure_max: i64,
 }
 
 /// What building the network left out.
@@ -119,8 +125,10 @@ impl Network {
         // Infrastructure gap by province, from its state's starting level.
         let infrastructure = db.buildings.list.iter().find(|b| b.flag("infrastructure") == Some(true));
         let mut gap: BTreeMap<ProvinceId, i64> = BTreeMap::new();
+        let mut infrastructure_max = 0;
         if let Some(infra) = infrastructure {
             let max = i64::from(infra.level_cap.state_max.unwrap_or(0));
+            infrastructure_max = max;
             for state in db.states.by_id.values() {
                 let level = state
                     .history
@@ -175,7 +183,7 @@ impl Network {
                 }
             }
         }
-        let mut network = Network::default();
+        let mut network = Network { infrastructure_max, ..Network::default() };
         for (id, def) in &db.provinces.by_id {
             if !land.get(id.0 as usize).copied().unwrap_or(false) {
                 continue;
