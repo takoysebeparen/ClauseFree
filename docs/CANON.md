@@ -640,6 +640,22 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Test: `crates/data/tests/loaders.rs` (`state_control_at_the_start`), `crates/sim/tests/determinism.rs`
   (`real_game_runs_reproducibly`)
 
+### Occupation: province and state control
+- Status: **measured** by oracle O9 (2026-12-10, `setcontroller` console command in a 1936 game, plain-text saves
+  and screenshots); not implemented yet
+- Measured: the save keeps a province's `controller` only where it differs, and a state's `controller` only where it
+  differs from its owner (the owner never changes by occupation). A state is controlled by the country that controls
+  **more than half of its victory points** (Ethiopia's state 271, VP 5+1: Italy holding only the 5-point capital
+  took it; state 835, VP 2+3+1: Italy holding 3 of 6 points (either way) did not, 4 of 6 did, 4 of 6 provinces with
+  1 point did not; dropping back to 3 of 6 returned it at once). The owner of a state controlled by another country
+  cannot use its military factories (Albania's only factory, state 44 fully occupied: `active_factories` empty, its
+  slots decaying; one province of seven occupied: still used; Ethiopia lost both factories of state 271 the same
+  way). Provinces with the owner's divisions in them were taken back; provinces controlled in peacetime (Italy in
+  Albania) returned to the owner. The political map fills an occupied province with the controller's colour, no
+  stripes, with a dark band along its edge like a country border (shots in `cf_oracle_shots`, not committed).
+- Not measured: states without victory points; whether the occupier gains the factories; three or more controllers.
+- Ours: not yet (`World::province_control` changes on conquest; state controllers and the map do not follow).
+
 ### Random numbers and the state hash
 - Status: knowingly-different (by design)
 - Source: the original's generator is not observable in detail and must not be copied; console commands

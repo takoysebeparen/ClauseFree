@@ -67,8 +67,10 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
 - Divisions: stats without technology, doctrine or country modifiers, so battles between small 1936 divisions are
   slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 12 divisions are left out
   (`World::from_database_reported`: tank or tank destroyer designs the order of battle does not name), and Belgium
-  has 2 fewer than the save for a reason not found (15 against our 8 + 5 left out); tank designs match O6 for light
-  tanks, other archetypes are unmeasured.
+  has 2 fewer than the save (15 against our 8 + 5 left out): the two "Force Publique" divisions in the Congo are
+  made by the `on_startup` action of `common/on_actions/12_wuw_on_actions.txt` (`create_unit`, with
+  Götterdämmerung), which waits for the script VM; tank designs match O6 for light tanks, other archetypes are
+  unmeasured.
 - Movement: no rivers, supply, weather, attrition, strategic redeployment, naval transport, military access or
   allies; 3 of 10 measured edges are 1 to 3 pixels of terrain off for a reason not found; one division moving at
   0.75 of its speed is unexplained.
