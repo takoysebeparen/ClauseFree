@@ -33,7 +33,9 @@ recorded in `CANON.md`.
       carried over; an edge is the sum of `movement_cost / 3` over the 8-connected pixel line, each pixel's terrain
       from `terrain.bmp` (7 of 10 edges exact); no infrastructure penalty seen; the old model was 3 to 5 times too
       slow and is replaced;
-   6. state control following province control, so that the political map shows conquests;
+   6. state control following province control, so that the political map shows conquests: **done 2026-12-11,
+      measured by oracle O9** (`sim::control`): a state goes to whoever controls more than half of its victory
+      points, its owner then loses its factories; the map fills each province with its controller's colour;
    7. production and research (step 2 of "Current priority" in `ROADMAP.md`), then the minimal interface and the
       benchmark. **Research: 2026-12-10, measured by oracle O8** (`sim::research`, command `Research`, daily
       system): slots from history, days from `BASE_TECH_COST × research_cost` with the ahead-of-time penalty, saved
@@ -84,6 +86,7 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
   factories; no designs, so tanks, planes and ships cannot be produced (24 starting lines of designs are skipped);
   produced equipment stays in the stockpile and does not refill divisions.
 - Wars have no goals, sides or peace; any command issuer may order any division.
-- The political map still colours states by their starting controller.
+- The political map takes the provinces' controllers, but the app draws it once at the start: it does not run the
+  simulation yet. States without victory points follow more than half of their provinces (a guess).
 - Speed of the code itself: finding the divisions in a province scans every division (fine for 1204; an index by
   province comes with the benchmark).

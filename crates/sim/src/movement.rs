@@ -509,6 +509,8 @@ impl System for Marching {
                 && world.at_war(owner, c)
             {
                 world.province_control.insert(next, owner);
+                // Oracle O9: the state follows its provinces' victory points.
+                rules.territory.update(world, next);
                 if let Some(d) = world.divisions.get_mut(&id) {
                     let full = world.templates.get(d.template.0 as usize).map_or(Fixed::ZERO, |t| t.stats.organisation);
                     d.organisation = (d.organisation - full * mv.org_loss_on_conquer).max(Fixed::ZERO);

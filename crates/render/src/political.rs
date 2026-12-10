@@ -20,7 +20,9 @@ use crate::colors::political_color;
 pub enum ProvinceClass {
     /// Sea or lake (from `definition.csv`).
     Water { lake: bool },
-    /// Land, with its state (if any state lists it) and that state's owner (if any).
+    /// Land, with its state (if any state lists it) and the country whose colour it takes: the province's controller
+    /// (oracle O9: the original fills an occupied province with the occupier's colour, no stripes), else its state's
+    /// owner (if any).
     Land { state: Option<StateId>, owner: Option<Tag> },
 }
 
@@ -47,7 +49,8 @@ pub struct PoliticalLayout {
 }
 
 impl PoliticalLayout {
-    /// Classes from the province definitions, the states' province lists and the world's state owners.
+    /// Classes from the province definitions, the states' province lists and the world's province controllers
+    /// (state owners where a province has none).
     pub fn build(db: &Database, world: &World) -> PoliticalLayout {
         let mut out = PoliticalLayout::default();
         let mut state_of: BTreeMap<ProvinceId, StateId> = BTreeMap::new();
@@ -70,7 +73,11 @@ impl PoliticalLayout {
                     if state.is_none() {
                         out.stateless_land.push(*id);
                     }
-                    let owner = state.and_then(|s| world.states.get(&s)).and_then(|c| c.owner);
+                    let owner = world
+                        .province_control
+                        .get(id)
+                        .copied()
+                        .or_else(|| state.and_then(|s| world.states.get(&s)).and_then(|c| c.owner));
                     ProvinceClass::Land { state, owner }
                 }
             };

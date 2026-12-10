@@ -5,6 +5,7 @@
 use data::Database;
 use map::{IndexedLayer, ProvinceMap};
 
+use crate::control::Territory;
 use crate::land_combat::{CombatError, CombatRules, Guesses};
 use crate::movement::{MissingDefine, MovementRules, Network, NetworkReport};
 use crate::organisation::OrgRules;
@@ -27,6 +28,8 @@ pub struct Rules {
     /// `None`: nothing is produced.
     pub production: Option<ProductionRules>,
     pub network: Network,
+    /// States' provinces and victory points, for occupation ([`crate::control`]).
+    pub territory: Territory,
 }
 
 /// What could not be read while building the rules.
@@ -51,6 +54,7 @@ impl Default for Rules {
             research: None,
             production: None,
             network: Network::default(),
+            territory: Territory::default(),
         }
     }
 }
@@ -67,6 +71,19 @@ impl Rules {
         let production = ProductionRules::from_database(db).map_err(|e| report.production = Some(e)).ok();
         let (network, network_report) = Network::build(db, map, terrain);
         report.network = network_report;
-        (Rules { combat, guesses: Guesses::best_fit(), movement, organisation, research, production, network }, report)
+        let territory = Territory::from_database(db);
+        (
+            Rules {
+                combat,
+                guesses: Guesses::best_fit(),
+                movement,
+                organisation,
+                research,
+                production,
+                network,
+                territory,
+            },
+            report,
+        )
     }
 }

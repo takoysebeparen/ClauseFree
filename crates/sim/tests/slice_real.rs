@@ -21,6 +21,14 @@ fn slice_on_the_real_game() {
     assert_eq!(report.movement, None);
     assert!(rules.combat.is_some() && rules.movement.is_some());
     assert!(report.network.terrain_bitmap, "path costs read terrain.bmp");
+    // Occupation (oracle O9): Ethiopia's state 271 has 5 points in Addis Ababa (5010) and 1 in 8036.
+    let state = data::states::StateId(271);
+    let points: Vec<(u32, common::Fixed)> = rules.territory.provinces[&state]
+        .iter()
+        .filter_map(|p| rules.territory.victory_points.get(p).map(|v| (p.0, *v)))
+        .collect();
+    assert_eq!(points, [(5010, common::Fixed::from_int(5)), (8036, common::Fixed::ONE)]);
+    assert_eq!(rules.territory.provinces.len(), db.states.by_id.len());
 
     // Oracle O5: edge lengths the game's saves gave; 7 of the 10 measured edges come out exact (the other three,
     // 10125-12097 4.63333, 7110-4164 3.2 and 4780-7800 8.66666, are not explained yet).

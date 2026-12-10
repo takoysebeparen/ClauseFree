@@ -642,7 +642,7 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 
 ### Occupation: province and state control
 - Status: **measured** by oracle O9 (2026-12-10, `setcontroller` console command in a 1936 game, plain-text saves
-  and screenshots); not implemented yet
+  and screenshots); implemented 2026-12-11
 - Measured: the save keeps a province's `controller` only where it differs, and a state's `controller` only where it
   differs from its owner (the owner never changes by occupation). A state is controlled by the country that controls
   **more than half of its victory points** (Ethiopia's state 271, VP 5+1: Italy holding only the 5-point capital
@@ -654,7 +654,13 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   Albania) returned to the owner. The political map fills an occupied province with the controller's colour, no
   stripes, with a dark band along its edge like a country border (shots in `cf_oracle_shots`, not committed).
 - Not measured: states without victory points; whether the occupier gains the factories; three or more controllers.
-- Ours: not yet (`World::province_control` changes on conquest; state controllers and the map do not follow).
+- Ours (`sim::control`): when a division takes a province (`World::province_control`), its state's controller is
+  recomputed by the rule above from the undated victory points (`Territory`); the owner keeps the state; military
+  factories go to whoever owns and controls a state, so the owner of an occupied state loses them and the occupier
+  does not gain them (unmeasured). The political map (`render::PoliticalLayout`) fills each land province with its
+  controller's colour. **Guess:** a state without victory points goes by more than half of its provinces.
+- Test: `crates/sim/src/control.rs` (`oracle_o9_more_than_half_of_the_victory_points`), `crates/sim/tests/slice.rs`
+  (`taking_most_victory_points_takes_the_state_and_its_factories`), `crates/sim/tests/slice_real.rs` (state 271)
 
 ### Random numbers and the state hash
 - Status: knowingly-different (by design)
@@ -1327,8 +1333,8 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   - while attacking a defended province progress is multiplied by `COMBAT_MOVEMENT_SPEED` and capped at the edge
     cost, so the division enters only when no defender is left;
   - paths are the cheapest through provinces controlled by the owner or by a country at war with it (ties to the
-    lower id); entering an enemy-controlled province takes control of it (`World::province_control`; the state
-    controllers and the political map do not follow yet) and costs `ORG_LOSS_FACTOR_ON_CONQUER` of full
+    lower id); entering an enemy-controlled province takes control of it (`World::province_control`; its state
+    follows by oracle O9's rule, see "Occupation") and costs `ORG_LOSS_FACTOR_ON_CONQUER` of full
     organisation.
 - Unexplained: one infantry division of the same 4 km/h template gained 0.75 an hour (weather, supply or
   organisation?); `LAND_SPEED_MODIFIER` and `MAP_SCALE_PIXEL_TO_KM` play no part we could see.

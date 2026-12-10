@@ -25,6 +25,7 @@
 pub mod army;
 pub mod battle;
 pub mod command;
+pub mod control;
 pub mod design;
 pub mod division;
 pub mod hash;

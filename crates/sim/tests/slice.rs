@@ -96,6 +96,7 @@ fn rules() -> Rules {
         research: Some(research_rules()),
         production: Some(production_rules()),
         network,
+        territory: Default::default(),
     }
 }
 
@@ -597,4 +598,35 @@ fn progress_beyond_a_province_carries_over() {
     assert_eq!(location(&sim, 1), Some(p(2)));
     sim.run_hours(1);
     assert_eq!(location(&sim, 1), Some(p(3)));
+}
+
+#[test]
+fn taking_most_victory_points_takes_the_state_and_its_factories() {
+    // Oracle O9: a state goes to whoever controls more than half of its victory points, and its owner loses its
+    // military factories. BBB's state 2: provinces 3 (3 points), 4 (1 point) and 5, with 2 factories.
+    let mut w = world(1);
+    w.divisions.remove(&DivisionId(2));
+    w.divisions.get_mut(&DivisionId(1)).unwrap_or_else(|| panic!("division 1")).location = p(2);
+    w.states.insert(StateId(2), StateControl { owner: Some(tag("BBB")), controller: Some(tag("BBB")) });
+    w.military_factories.insert(StateId(2), 2);
+    let mut r = rules();
+    for id in [3, 4, 5] {
+        r.territory.state_of.insert(p(id), StateId(2));
+    }
+    r.territory.provinces.insert(StateId(2), vec![p(3), p(4), p(5)]);
+    r.territory.victory_points.insert(p(3), f("3"));
+    r.territory.victory_points.insert(p(4), f("1"));
+    let mut sim = Simulation::with_rules(w, r);
+    for system in slice_systems() {
+        sim.add_system(system);
+    }
+    assert_eq!(sim::production::available_factories(sim.world()).get(&tag("BBB")), Some(&2));
+    order(&mut sim, CommandKind::DeclareWar { attacker: tag("AAA"), defender: tag("BBB") });
+    sim.run_hours(1);
+    order(&mut sim, CommandKind::Move { division: DivisionId(1), target: p(3) });
+    sim.run_hours(20);
+    assert_eq!(location(&sim, 1), Some(p(3)));
+    assert_eq!(sim.world().states[&StateId(2)].controller, Some(tag("AAA")), "3 of 4 points");
+    assert_eq!(sim.world().states[&StateId(2)].owner, Some(tag("BBB")), "occupation keeps the owner");
+    assert_eq!(sim::production::available_factories(sim.world()).get(&tag("BBB")), None);
 }
