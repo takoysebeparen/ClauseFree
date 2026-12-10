@@ -40,7 +40,11 @@ recorded in `CANON.md`.
       days, prerequisites. CANON: "Research". **Production: 2026-12-10, core measured by oracle O8**
       (`sim::production`, commands `AddProductionLine`, `SetLineFactories`, `RemoveProductionLine`, daily system):
       military factories from state history, lines in order, efficiency per factory, units to a stockpile.
-      CANON: "Production".
+      CANON: "Production". **Starting lines of the orders of battle: 2026-12-10, measured by the O8 start save**
+      (145 lines; the game's count per country is matched once the 24 land and air designs we skip are counted),
+      with one production day at the start; state owners now also come from the `if` chains and `1936.1.1` blocks
+      of the state histories (all 1081 equal the save's), and only countries that own a state get an army: 1204
+      divisions (the save has 1218), no more armies for the 26 countries to be released.
 
 ## How to see it
 
@@ -61,8 +65,10 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
 - Battles: one pair of divisions fights at a time; no width, reserves, targeting, combat tactics, rivers, forts,
   entrenchment, planning, air or supply. Divisions that cannot retreat are destroyed.
 - Divisions: stats without technology, doctrine or country modifiers, so battles between small 1936 divisions are
-  slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 43 divisions are left out
-  (`World::from_database_reported`); tank designs match O6 for light tanks, other archetypes are unmeasured.
+  slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 12 divisions are left out
+  (`World::from_database_reported`: tank or tank destroyer designs the order of battle does not name), and Belgium
+  has 2 fewer than the save for a reason not found (15 against our 8 + 5 left out); tank designs match O6 for light
+  tanks, other archetypes are unmeasured.
 - Movement: no rivers, supply, weather, attrition, strategic redeployment, naval transport, military access or
   allies; 3 of 10 measured edges are 1 to 3 pixels of terrain off for a reason not found; one division moving at
   0.75 of its speed is unexplained.
@@ -73,9 +79,9 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
   the research screen shows (which day the game finishes is unmeasured).
 - Production: every factory powered (true for all countries in January 1936; energy shortage is not modelled); no
   output, cap or growth modifiers (O8 shows 1.15 to 5.66 a day per factory), resources, consumer goods or civilian
-  factories; the starting lines of the orders of battle are not loaded; no designs, so tanks, planes and ships cannot be produced; produced
-  equipment stays in the stockpile and does not refill divisions.
+  factories; no designs, so tanks, planes and ships cannot be produced (24 starting lines of designs are skipped);
+  produced equipment stays in the stockpile and does not refill divisions.
 - Wars have no goals, sides or peace; any command issuer may order any division.
 - The political map still colours states by their starting controller.
-- Speed of the code itself: finding the divisions in a province scans every division (fine for 1378; an index by
+- Speed of the code itself: finding the divisions in a province scans every division (fine for 1204; an index by
   province comes with the benchmark).

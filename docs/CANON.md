@@ -621,12 +621,24 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Test: `crates/sim/src/time.rs` (`pulses`)
 
 ### Start of a game
-- Status: guess for the controller rule; the start date is read from data
-- Source: `NDefines.NGame.START_DATE` (`common/defines/00_defines.lua`); `history/states/*`.
-- Ours: `sim::World::from_database` starts at the define's date and takes owner and controller of each state from
-  its undated history; a state with an owner and no `controller` is controlled by its owner. Dated history blocks
-  (later bookmarks) are not applied yet.
-- Test: `crates/sim/tests/determinism.rs` (`real_game_runs_reproducibly`)
+- Status: state owners **measured** (oracle O8 start save, 2026-12-10: all 1081 states); guess for the controller
+  rule; the start date is read from data
+- Source: `NDefines.NGame.START_DATE` (`common/defines/00_defines.lua`); `history/states/*`; `transfer_state_to`
+  and `transfer_state` "set owner and controller" (`documentation/effects_documentation.md`).
+- Measured (O8): the start save (1 January 1936 12:00, all DLC) gives Chengdu (1041) to Sichuan through its
+  `1936.1.1 = { IF = { limit = { has_dlc = ... } transfer_state_to = SIC } }` block and Belgian Congo to COG through
+  an undated `IF` of the state history: the undated history runs with its `if` chains, then the dated blocks up to
+  the start date. With that, all 1081 owners of the save equal ours. Countries that own no state (CSA, SER, ...,
+  26 with an order of battle) have no divisions and no production lines in the save; the Chinese warlords that the
+  dated blocks create have the save's numbers of divisions (SIC 35, GDC 14, XIC 17, HBC 14).
+- Ours: `sim::World::from_database` starts at the define's date; each state's owner and controller come from
+  `owner`, `controller`, `transfer_state_to`, `TAG = { transfer_state = PREV }` and `if` chains with `has_dlc` (or
+  `is_tutorial`) limits, undated then dated up to the start (`StateHistory::control_at`); a state with an owner and
+  no `controller` is controlled by its owner (guess). Only countries owning a state get their orders of battle'
+  divisions and starting production lines.
+- Not yet: the other effects of dated blocks (cores, buildings of a later start).
+- Test: `crates/data/tests/loaders.rs` (`state_control_at_the_start`), `crates/sim/tests/determinism.rs`
+  (`real_game_runs_reproducibly`)
 
 ### Random numbers and the state hash
 - Status: knowingly-different (by design)
@@ -1395,8 +1407,16 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   modifiers at stability 50%, made exactly 4.5 a day per factory at 100%: the base is `POWERED_FACTORY_SPEED_MIL`.
   Other countries ranged from 1.15 to 5.66 (stability, laws, ideas: `stability_good_modifier` and
   `stability_bad_modifier` in `common/modifiers/00_static_modifiers.txt` give up to +20% and −50%), and caps from
-  15 to 68 (design organisations, ideas). The orders of battle start lines (`instant_effect` with
-  `add_equipment_production`, `efficiency = 100`), which the save shows at the country's cap.
+  15 to 68 (design organisations, ideas). Starting lines (the start save against `GER_1936_nsb`,
+  `GER_1936_air_bba` and `POL_1936`): the orders of battle a country's history sets run their `instant_effect`;
+  each `add_equipment_production` opens a line, land order of battle first, then air, with `requested_factories`,
+  `progress` as a share of one unit's cost and every slot at `efficiency` percent, at most the cap (`efficiency =
+  100` shows as 50 or 53); the start save already shows one day of production (Germany's rifle line: 0.1 × 0.5 +
+  5.283 × 500% = 26.465, 52 rifles and 0.465 left; used slots 50 → 50.05618 at cap 53, the others 49). The number
+  of lines per country equals the save's for every country once designs are counted (169 lines; we open the 145
+  without a design). A line keeps all 150 slots: Germany's third line went from 1 to 4 factories, and the added
+  slots kept their decayed efficiency (49 → 48, then 48.05208 → 48.10412), so a factory added to a line takes its
+  slot's efficiency, not the base (the wiki's claim is refuted).
 - Ours (`sim::production`): efficiencies in percent; each day a line adds `POWERED_FACTORY_SPEED_MIL × sum of the
   used efficiencies / 100` of production cost, then the used slots grow and the unused ones decay as measured; a
   unit goes to the stockpile for each `build_cost_ic` reached. Lines take the country's factories in their order,
@@ -1406,17 +1426,22 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   technology the country knows enables it without a condition. States start with the undated levels of their
   military factory buildings (Brandenburg 5); our count gives Germany 28 and Poland 11 at the start.
 - **Guesses:** the wiki's `0.001` is `BASE_FACTORY_EFFICIENCY_GAIN × BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100`;
-  a factory added to a line starts at the base (wiki); a country uses the factories of the states it owns and
+  a new line opened by a command starts every slot at the base; a starting line without `efficiency` starts at the
+  base (none in the game files); `creator` of plain equipment and the technologies are not checked for starting
+  lines; a country uses the factories of the states it owns and
   controls (none of an occupied one); removing a line loses its progress; the order research, then production,
   within a day; the step is cut to five decimals (the game is within 0.00001 a day).
 - Not modelled yet: energy shortage (unpowered factories at `BASE_FACTORY_SPEED_MIL`; how energy is counted is
-  undocumented); factory output, efficiency cap and growth modifiers; the starting lines of the orders of battle;
+  undocumented); factory output, efficiency cap and growth modifiers (Germany's 5.283 and cap 53 above);
+  starting lines of designs (`version_name`, 24 land and air ones in 1936) and with an `amount`;
   strategic resources (`PRODUCTION_RESOURCE_LACK_PENALTY`); consumer goods and civilian factories; licences;
   conversion; changing a line's equipment (`BASE_FACTORY_EFFICIENCY_*_CHANGE_FACTOR`); designs (tanks, planes,
   ships), dockyards, railway guns; starting stockpiles; equipment reaching divisions; buildings inside an `allowed`
   trigger.
-- Test: `crates/sim/src/production.rs` (`oracle_o8_efficiency_steps`, `oracle_o8_output_carries_over`),
-  `crates/sim/tests/production.rs` (game data), `crates/sim/tests/slice.rs`
+- Test: `crates/sim/src/production.rs` (`oracle_o8_efficiency_steps`, `oracle_o8_output_carries_over`,
+  `oracle_o8_start_line_of_an_order_of_battle`, `a_slot_keeps_its_efficiency_when_factories_are_added`),
+  `crates/sim/tests/production.rs` (game data: Germany's and Poland's starting lines), `crates/sim/tests/slice.rs`;
+  `cargo run -p sim --example start_lines` counts the starting lines per country
 
 ### Map rendering
 - Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses

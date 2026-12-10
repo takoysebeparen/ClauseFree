@@ -14,6 +14,7 @@ use clausewitz::{Block, Entry};
 use common::Fixed;
 use vfs::Vfs;
 
+use crate::country_history::{StartTrigger, UnknownTrigger, all, triggers};
 use crate::provinces::ProvinceId;
 use crate::report::{IssueKind, Report};
 use crate::source::{Ctx, Fields, Source, evaluation_order};
@@ -52,6 +53,118 @@ pub struct StateHistory {
     pub demilitarized: bool,
     /// Dated history blocks (`1939.1.1 = { ... }`), applied by the script VM at their date. Only the dates are kept.
     pub dated: Vec<Date>,
+    /// The effects of the dated blocks that change the owner or controller, by date in file order (see
+    /// [`StateHistory::control_at`]).
+    pub dated_control: Vec<(Date, Vec<ControlEffect>)>,
+    /// The owner and controller effects of the undated history in file order: `owner`, `controller` and `if` chains
+    /// (Belgian Congo goes to COG in an undated `IF`, as the start save shows).
+    pub undated_control: Vec<ControlEffect>,
+}
+
+/// An effect of a dated history block that changes who owns or controls the state.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ControlEffect {
+    /// `owner = TAG`.
+    Owner(Tag),
+    /// `controller = TAG`.
+    Controller(Tag),
+    /// `transfer_state_to = TAG` (state scope) or `TAG = { transfer_state = PREV }` (country scope): "Set owner and
+    /// controller of a state to a given country" (`documentation/effects_documentation.md`).
+    Transfer(Tag),
+    /// An `if` chain (`if`/`IF`, nested `else_if`, `else`): the first branch whose limit holds runs.
+    If(Vec<(Vec<StartTrigger>, Vec<ControlEffect>)>),
+}
+
+impl StateHistory {
+    /// Owner and controller on `date`: the undated history, then the dated blocks up to `date` in date order (the
+    /// game applies a state's `1936.1.1` block at a 1936 start: oracle O8's start save shows the states such a block
+    /// gives Sichuan owned by it). A state with an owner but no controller is controlled by its owner (a guess,
+    /// `docs/CANON.md`, "Start of a game").
+    pub fn control_at(
+        &self,
+        date: Date,
+        has_dlc: &dyn Fn(&str) -> bool,
+    ) -> Result<(Option<Tag>, Option<Tag>), UnknownTrigger> {
+        fn run(
+            effects: &[ControlEffect],
+            has_dlc: &dyn Fn(&str) -> bool,
+            control: &mut (Option<Tag>, Option<Tag>),
+        ) -> Result<(), UnknownTrigger> {
+            for effect in effects {
+                match effect {
+                    ControlEffect::Owner(t) => control.0 = Some(*t),
+                    ControlEffect::Controller(t) => control.1 = Some(*t),
+                    ControlEffect::Transfer(t) => *control = (Some(*t), Some(*t)),
+                    ControlEffect::If(branches) => {
+                        for (limit, body) in branches {
+                            if all(limit, has_dlc)? {
+                                run(body, has_dlc, control)?;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+        let mut control = (None, None);
+        run(&self.undated_control, has_dlc, &mut control)?;
+        let mut blocks: Vec<&(Date, Vec<ControlEffect>)> =
+            self.dated_control.iter().filter(|(d, _)| *d <= date).collect();
+        blocks.sort_by_key(|(d, _)| *d);
+        for (_, effects) in blocks {
+            run(effects, has_dlc, &mut control)?;
+        }
+        Ok((control.0, control.1.or(control.0)))
+    }
+}
+
+/// The owner and controller effects of a dated block (or of a branch of an `if` in it); other effects are left to
+/// the script VM.
+fn control_effects(block: &Block<'_>) -> Vec<ControlEffect> {
+    let tag = |e: &Entry<'_>| e.value.as_scalar().and_then(|s| Tag::parse(&s.unescaped()));
+    let mut out = Vec::new();
+    for e in block.entries() {
+        let key = e.key.text;
+        if key == "owner" {
+            out.extend(tag(e).map(ControlEffect::Owner));
+        } else if key == "controller" {
+            out.extend(tag(e).map(ControlEffect::Controller));
+        } else if key == "transfer_state_to" {
+            out.extend(tag(e).map(ControlEffect::Transfer));
+        } else if key.eq_ignore_ascii_case("if") {
+            let Some(b) = e.value.as_block() else { continue };
+            let limit = |b: &Block<'_>| -> Vec<StartTrigger> {
+                b.entries()
+                    .filter(|x| x.key.text.eq_ignore_ascii_case("limit"))
+                    .filter_map(|x| x.value.as_block())
+                    .flat_map(triggers)
+                    .collect()
+            };
+            let mut branches = vec![(limit(b), control_effects(b))];
+            for nested in b
+                .entries()
+                .filter(|x| x.key.text.eq_ignore_ascii_case("else_if") || x.key.text.eq_ignore_ascii_case("else"))
+            {
+                let Some(nb) = nested.value.as_block() else { continue };
+                let is_else = nested.key.text.eq_ignore_ascii_case("else");
+                branches.push((if is_else { Vec::new() } else { limit(nb) }, control_effects(nb)));
+            }
+            if branches.iter().any(|(_, body)| !body.is_empty()) {
+                out.push(ControlEffect::If(branches));
+            }
+        } else if let (Some(country), Some(b)) = (Tag::parse(key), e.value.as_block()) {
+            // `TAG = { transfer_state = PREV }`: PREV is the state.
+            let transfers = b.entries().any(|x| {
+                x.key.text == "transfer_state"
+                    && x.value.as_scalar().is_some_and(|s| s.text.eq_ignore_ascii_case("PREV"))
+            });
+            if transfers {
+                out.push(ControlEffect::Transfer(country));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -194,7 +307,7 @@ fn parse_state(block: &Block<'_>, entry: &Entry<'_>, ctx: &mut Ctx<'_, '_>) -> O
 
 fn parse_history(block: &Block<'_>, ctx: &mut Ctx<'_, '_>) -> StateHistory {
     let mut f = Fields::new(block, H);
-    let mut h = StateHistory::default();
+    let mut h = StateHistory { undated_control: control_effects(block), ..StateHistory::default() };
     if let Some(e) = f.take("owner") {
         h.owner = tag_value(e, "state.history.owner", ctx);
     }
@@ -231,6 +344,12 @@ fn parse_history(block: &Block<'_>, ctx: &mut Ctx<'_, '_>) -> StateHistory {
     for e in f.take_matching(|k| Date::parse(k).is_some()) {
         if let Some(date) = Date::parse(e.key.text) {
             h.dated.push(date);
+            if let Some(b) = e.value.as_block() {
+                let effects = control_effects(b);
+                if !effects.is_empty() {
+                    h.dated_control.push((date, effects));
+                }
+            }
         }
         // Dated blocks hold effects; they run in the script VM.
         ctx.issue(e.span, "state.history.<date>", IssueKind::Deferred);

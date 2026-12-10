@@ -50,7 +50,21 @@ units = {
 	fleet = { name = "Flotte" naval_base = 241 }
 }
 air_wings = { 64 = { fighter_equipment_0 = { owner = "GER" amount = 24 } } }
-instant_effect = { add_equipment_production = { } }
+instant_effect = {
+	add_equipment_production = {
+		equipment = { type = infantry_equipment_1 creator = "GER" }
+		requested_factories = 10
+		progress = 0.1
+		efficiency = 50
+		industrial_manufacturer = mio:GER_mauser_organization
+	}
+	if = {
+		limit = { has_dlc = "By Blood Alone" }
+		add_equipment_production = { equipment = { type = small_plane_airframe_1 version_name = "Bf 109 D" } amount = 2 }
+	}
+	add_equipment_production = { }
+	set_country_flag = only_for_the_vm
+}
 "#;
 
 #[test]
@@ -84,8 +98,22 @@ fn templates_and_divisions() {
     assert_eq!(report.count(&IssueKind::Redefinition("first")), 1);
     assert_eq!(report.count(&IssueKind::Missing("name")), 1);
     assert_eq!(report.count(&IssueKind::Missing("division_template")), 1);
-    // officer, fleet, air_wings, instant_effect
+    // officer, fleet, air_wings, `set_country_flag` in instant_effect
     assert_eq!(report.count(&IssueKind::Deferred), 4);
+    // Starting production: the plain line, and the design inside the `if` only with the DLC.
+    let lines = |dlc: bool| {
+        data::country_history::run_start_effects(&o.instant_effect, &|_| dlc).map(|s| s.production).unwrap_or_default()
+    };
+    let with = lines(true);
+    assert_eq!(with.len(), 2);
+    assert_eq!(
+        (with[0].equipment.as_str(), with[0].creator.as_deref(), with[0].requested_factories),
+        ("infantry_equipment_1", Some("GER"), Some(10))
+    );
+    assert_eq!((with[0].progress, with[0].efficiency), (Some(fixed("0.1")), Some(fixed("50"))));
+    assert_eq!(with[0].manufacturer.as_deref(), Some("GER_mauser_organization"));
+    assert_eq!((with[1].version_name.as_deref(), with[1].amount), (Some("Bf 109 D"), Some(2)));
+    assert_eq!(lines(false).len(), 1);
     assert_eq!(report.count(&IssueKind::UnknownKey), 0);
 }
 

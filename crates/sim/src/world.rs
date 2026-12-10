@@ -15,7 +15,9 @@ use data::{Database, Date, Tag};
 use crate::army::{ArmyIssue, Division, DivisionId, Template, start_army};
 use crate::battle::Battle;
 use crate::hash::{StateHash, StateHasher, hash_of};
-use crate::production::{CountryProduction, factory_buildings, start_factories};
+use crate::production::{
+    CountryProduction, ProductionRules, available_factories, factory_buildings, start_factories, start_production,
+};
 use crate::research::{CountryResearch, start_research};
 use crate::rng::Rng;
 use crate::time::{GameTime, TimeError};
@@ -134,7 +136,8 @@ impl World {
     /// Every country gets the army of its order of battle ([`crate::army::start_army`]); divisions that cannot be
     /// built are left out (see [`World::from_database_reported`]), and its starting technologies and research slots
     /// ([`crate::research::start_research`]), the military factories of the states' history
-    /// ([`crate::production::start_factories`]) and no production lines. No war is running.
+    /// ([`crate::production::start_factories`]) and the production lines of its orders of battle
+    /// ([`crate::production::start_production`]) after one day of production (oracle O8). No war is running.
     pub fn from_database(db: &Database, setup: &Setup) -> Result<World, SetupError> {
         World::from_database_reported(db, setup).map(|(world, _)| world)
     }
@@ -152,9 +155,11 @@ impl World {
         let mut world = World::empty(time, setup.seed);
         let countries: BTreeSet<Tag> = db.countries.by_tag.keys().copied().collect();
         world.countries = countries.into_iter().collect();
+        let has_dlc = |name: &str| db.dlc.iter().any(|d| d == name);
         for (id, def) in &db.states.by_id {
-            let owner = def.history.owner;
-            let controller = def.history.controller.or(owner);
+            // The dated blocks up to the start run too (a trigger we cannot evaluate leaves the undated history).
+            let undated = (def.history.owner, def.history.controller.or(def.history.owner));
+            let (owner, controller) = def.history.control_at(start, &has_dlc).unwrap_or(undated);
             world.states.insert(*id, StateControl { owner, controller });
             if let Some(c) = controller {
                 for p in &def.provinces {
@@ -162,7 +167,11 @@ impl World {
                 }
             }
         }
-        let army = start_army(db, &world.countries);
+        // Oracle O8: only countries that exist (own a state) get the army and production lines of their orders of
+        // battle; the start save has none for the countries to be released (CSA, SER, ...), whose histories set
+        // orders of battle too.
+        let existing: Vec<Tag> = world.countries.iter().copied().filter(|t| world.owns_a_state(*t)).collect();
+        let army = start_army(db, &existing);
         world.templates = army.templates;
         world.divisions = army.divisions;
         // Without the define a country whose history sets no slots has none.
@@ -170,11 +179,24 @@ impl World {
         world.research = start_research(db, base_slots, &world.countries);
         world.military_factories = start_factories(db, &factory_buildings(db));
         world.production = world.countries.iter().map(|t| (*t, CountryProduction::default())).collect();
+        if let Ok(rules) = ProductionRules::from_database(db) {
+            world.production.extend(start_production(db, &rules, &existing).0);
+            // Oracle O8: the save of the start (1 January 12:00) already shows one day of production.
+            let available = available_factories(&world);
+            for (tag, country) in &mut world.production {
+                country.day(&rules, available.get(tag).copied().unwrap_or(0));
+            }
+        }
         Ok((world, army.issues))
     }
 
     pub fn has_country(&self, tag: Tag) -> bool {
         self.countries.binary_search(&tag).is_ok()
+    }
+
+    /// Whether `tag` owns at least one state.
+    pub fn owns_a_state(&self, tag: Tag) -> bool {
+        self.states.values().any(|s| s.owner == Some(tag))
     }
 
     /// Whether `a` and `b` are at war with each other.

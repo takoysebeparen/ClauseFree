@@ -495,3 +495,42 @@ fn real_installation_loads_with_full_key_coverage() {
         ]
     );
 }
+
+/// The owner and controller at the start: undated `IF` chains and dated blocks up to the start run (oracle O8: the
+/// start save gives Belgian Congo to COG and Chengdu to Sichuan with the DLC).
+#[test]
+fn state_control_at_the_start() {
+    let text = r#"
+state = {
+	id = 9
+	name = "STATE_9"
+	provinces = { 1 }
+	history = {
+		owner = BEL
+		IF = {
+			limit = { has_dlc = "Gotterdammerung" }
+			transfer_state_to = COG
+		}
+		1936.1.1 = {
+			IF = {
+				limit = { has_dlc = "No Compromise, No Surrender" }
+				SIC = { transfer_state = PREV }
+			}
+		}
+		1938.10.25 = { owner = CHI controller = CHI }
+	}
+}
+"#;
+    let mut report = Report::default();
+    let mut s = States::default();
+    states::parse_file(&src("history/states/9-Test.txt", text), &mut report, &mut s);
+    let h = &s.get(StateId(9)).expect("state 9").history;
+    let tag = |t: &str| Tag::parse(t);
+    let start = data::types::Date::parse("1936.1.1.12").expect("date");
+    let at = |dlc: &[&str], date| h.control_at(date, &|d: &str| dlc.contains(&d)).expect("evaluable");
+    assert_eq!(at(&[], start), (tag("BEL"), tag("BEL")));
+    assert_eq!(at(&["Gotterdammerung"], start), (tag("COG"), tag("COG")));
+    let both = ["Gotterdammerung", "No Compromise, No Surrender"];
+    assert_eq!(at(&both, start), (tag("SIC"), tag("SIC")));
+    assert_eq!(at(&both, data::types::Date::parse("1939.1.1").expect("date")), (tag("CHI"), tag("CHI")));
+}

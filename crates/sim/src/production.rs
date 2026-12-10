@@ -22,14 +22,21 @@
 //!   `max_military_factories`).
 //!
 //! **Guesses** (`docs/CANON.md`): the wiki's `0.001` is `BASE_FACTORY_EFFICIENCY_GAIN ×
-//! BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100`; a factory added to a line starts at the base (wiki); a country uses
-//! the military factories of the states it owns and controls.
+//! BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100`; a country uses the military factories of the states it owns and
+//! controls; the starting lines of the orders of battle (below).
+//!
+//! **Starting lines** (O8, the start save of 1 January 1936 12:00 against `GER_1936_nsb` and `GER_1936_air_bba`): the
+//! orders of battle a country's history sets (land, then air, then naval) run their `instant_effect`, whose
+//! `add_equipment_production` opens a line in that order with `requested_factories`, every slot at `efficiency`
+//! percent (at most the cap: `efficiency = 100` shows as the cap) and `progress` × cost done; the start save already
+//! shows one day of production (output, growth, unused slots one point lower). A line keeps every slot it may hold:
+//! a factory added later takes its slot's present efficiency (a slot left unused for a day and used for two more
+//! showed 49 → 48 → 48.05208 → 48.10412).
 //!
 //! **Knowingly simplified:** energy shortage (`BASE_FACTORY_SPEED_MIL = 3.5` for unpowered factories; how energy is
 //! counted is not documented); no factory output, efficiency cap or growth modifiers (O8 shows them: stability,
-//! laws, ideas, design organizations); the starting lines of the orders of battle (`instant_effect`,
-//! `add_equipment_production`) are not loaded; no
-//! strategic resources, consumer goods, licences, conversion or line changes; equipment that needs a design
+//! laws, ideas, design organizations); starting lines of designs (`version_name`), with an `amount`, or
+//! of equipment military factories cannot make are left out (listed by [`start_production`]); no strategic resources, consumer goods, licences, conversion or line changes; equipment that needs a design
 //! (`module_slots`), naval equipment (dockyards), equipment with a `can_be_produced` trigger and equipment no known
 //! technology enables cannot be produced; produced equipment goes to the stockpile and does not reach divisions yet.
 
@@ -171,7 +178,8 @@ pub struct Line {
     pub equipment: String,
     /// Factories asked for.
     pub factories: i64,
-    /// Efficiency of each factory slot of the line (as many as asked for, up to the line's limit).
+    /// Efficiency of each factory slot of the line, in percent: as many slots as the line may hold (its limit), the
+    /// first `assigned` of them in use.
     pub efficiency: Vec<Fixed>,
     /// Production cost done towards the next unit.
     pub progress: Fixed,
@@ -207,12 +215,19 @@ impl fmt::Display for CannotProduce {
 }
 
 impl Line {
-    /// A new line of `factories` (at least 0, at most the line limit) at base efficiency.
+    /// A new line of `factories` (at least 0, at most the line limit), every slot at base efficiency.
     pub fn new(rules: &ProductionRules, equipment: &str, factories: i64) -> Line {
+        Line::with_efficiency(rules, equipment, factories, rules.start_efficiency)
+    }
+
+    /// A new line with every slot at `efficiency` percent, at most the cap (oracle O8: `efficiency = 100` of an
+    /// order of battle shows as the cap).
+    pub fn with_efficiency(rules: &ProductionRules, equipment: &str, factories: i64, efficiency: Fixed) -> Line {
+        let slots = usize::try_from(rules.line_limit(equipment)).unwrap_or(0);
         let mut line = Line {
             equipment: equipment.to_string(),
             factories: 0,
-            efficiency: Vec::new(),
+            efficiency: vec![efficiency.min(rules.max_efficiency); slots],
             progress: Fixed::ZERO,
             assigned: 0,
         };
@@ -220,12 +235,9 @@ impl Line {
         line
     }
 
-    /// Asks for `factories`; new slots start at base efficiency, removed slots are dropped from the end.
+    /// Asks for `factories` (at least 0, at most the line limit); the slots keep their efficiency (oracle O8).
     pub fn set_factories(&mut self, rules: &ProductionRules, factories: i64) {
-        let n = factories.clamp(0, rules.line_limit(&self.equipment));
-        self.factories = n;
-        let n = usize::try_from(n).unwrap_or(0);
-        self.efficiency.resize(n, rules.start_efficiency);
+        self.factories = factories.clamp(0, rules.line_limit(&self.equipment));
     }
 }
 
@@ -306,6 +318,74 @@ pub fn factory_buildings(db: &Database) -> Vec<String> {
     list.sort();
     list.dedup();
     list
+}
+
+/// A starting line of an order of battle that was left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartLineIssue {
+    pub country: Tag,
+    /// The order of battle (file name without extension).
+    pub oob: String,
+    pub equipment: String,
+    pub reason: String,
+}
+
+/// The production lines the orders of battle of every country open at the start (see the module documentation), in
+/// tag order; lines that cannot be opened are listed.
+pub fn start_production(
+    db: &Database,
+    rules: &ProductionRules,
+    countries: &[Tag],
+) -> (BTreeMap<Tag, CountryProduction>, Vec<StartLineIssue>) {
+    let has_dlc = |name: &str| db.dlc.iter().any(|d| d == name);
+    let mut out = BTreeMap::new();
+    let mut issues = Vec::new();
+    for &country in countries {
+        let mut production = CountryProduction::default();
+        let start = db.country_history.get(country).and_then(|h| h.start(&has_dlc).ok());
+        let oobs = start.map(|s| [s.oob, s.air_oob, s.naval_oob]).unwrap_or_default();
+        for name in oobs.into_iter().flatten() {
+            let issue = |equipment: &str, reason: &str| StartLineIssue {
+                country,
+                oob: name.clone(),
+                equipment: equipment.to_string(),
+                reason: reason.to_string(),
+            };
+            let Some(oob) = db.oobs.get(&name) else { continue };
+            let defs = match data::country_history::run_start_effects(&oob.instant_effect, &has_dlc) {
+                Ok(state) => state.production,
+                Err(e) => {
+                    issues.push(issue("", &e.to_string()));
+                    continue;
+                }
+            };
+            for def in defs {
+                let reason = if def.version_name.is_some() {
+                    Some("a design (version_name): designs are not produced yet")
+                } else if def.amount.is_some() {
+                    Some("a limited amount: not modelled yet")
+                } else if !rules.equipment.contains_key(&def.equipment) {
+                    Some("military factories cannot make it yet")
+                } else if def.requested_factories.is_none() {
+                    Some("no requested_factories")
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    issues.push(issue(&def.equipment, reason));
+                    continue;
+                }
+                let efficiency = def.efficiency.unwrap_or(rules.start_efficiency);
+                let factories = def.requested_factories.unwrap_or(0);
+                let mut line = Line::with_efficiency(rules, &def.equipment, factories, efficiency);
+                let cost = rules.equipment.get(&def.equipment).map_or(Fixed::ZERO, |p| p.cost);
+                line.progress = def.progress.unwrap_or(Fixed::ZERO).max(Fixed::ZERO) * cost;
+                production.lines.push(line);
+            }
+        }
+        out.insert(country, production);
+    }
+    (out, issues)
 }
 
 /// Military factories each country can use: those of the states it owns and controls.
@@ -441,7 +521,8 @@ mod tests {
         // 4.5 × (10% + 10%) = 0.9 of cost: one rifle (0.5), 0.4 left.
         assert_eq!(c.stockpile["rifle"], 1);
         assert_eq!(c.lines[0].progress, f("0.4"));
-        assert_eq!(c.lines[0].efficiency, vec![f("10.25"), f("10.25")]);
+        assert_eq!(c.lines[0].efficiency.len(), 150, "every slot the line may hold");
+        assert_eq!(c.lines[0].efficiency[..3], [f("10.25"), f("10.25"), f("10")]);
         c.day(&r, 10);
         // 0.4 + 4.5 × 20.5% = 1.3225: two more, 0.3225 left.
         assert_eq!(c.stockpile["rifle"], 3);
@@ -462,6 +543,50 @@ mod tests {
         c.lines[1].efficiency[4] = f("10.5");
         c.day(&r, 0);
         assert_eq!(c.lines[1].efficiency[4], f("10"), "not below the base");
+    }
+
+    #[test]
+    fn oracle_o8_start_line_of_an_order_of_battle() {
+        // GER_1936_nsb: infantry_equipment_1 (cost 0.5), requested_factories = 10, progress = 0.1, efficiency = 50.
+        // The start save: produced 0.465, used slots 50.05618, the others 49. Germany makes 5.283 a factory at 100%
+        // and its cap on this line is 53 (modifiers we do not have; set here by hand).
+        let mut r = rules();
+        r.factory_output = f("5.283");
+        r.max_efficiency = f("53");
+        let mut line = Line::with_efficiency(&r, "rifle", 10, f("50"));
+        line.progress = f("0.1") * f("0.5");
+        let mut c = CountryProduction { lines: vec![line], ..Default::default() };
+        c.day(&r, 28);
+        // 0.05 + 5.283 × 500% = 26.465: 52 rifles, 0.465 left.
+        assert_eq!(c.lines[0].progress, f("0.465"));
+        assert_eq!(c.stockpile["rifle"], 52);
+        assert_eq!(c.lines[0].efficiency[9], f("50.05618"));
+        assert_eq!(c.lines[0].efficiency[10], f("49"));
+    }
+
+    #[test]
+    fn a_slot_keeps_its_efficiency_when_factories_are_added() {
+        // O8: Germany's third line went from 1 to 4 factories; its slots 2 to 4 had decayed 49 → 48 and then grew
+        // 48.05208 → 48.10412 (cap 50).
+        let r = rules();
+        let mut c =
+            CountryProduction { lines: vec![Line::with_efficiency(&r, "rifle", 1, f("50"))], ..Default::default() };
+        c.day(&r, 1);
+        c.day(&r, 1);
+        assert_eq!(c.lines[0].efficiency[1], f("48"));
+        c.lines[0].set_factories(&r, 4);
+        c.day(&r, 4);
+        assert_eq!(c.lines[0].efficiency[1], f("48.05208"));
+        c.day(&r, 4);
+        // We cut each step to five decimals (48.10410); the game computes finer and writes 48.10412.
+        assert!((c.lines[0].efficiency[1] - f("48.10412")).abs() <= f("0.00002"), "{}", c.lines[0].efficiency[1]);
+    }
+
+    #[test]
+    fn start_efficiency_is_capped() {
+        // O8: Poland's lines of `efficiency = 100` show as the cap.
+        let r = rules();
+        assert_eq!(Line::with_efficiency(&r, "rifle", 1, f("100")).efficiency[0], f("50"));
     }
 
     #[test]

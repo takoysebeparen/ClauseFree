@@ -48,7 +48,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O7 | Organisation regained at rest and while marching | **done 2026-12-09**: `recovery × (1 + infrastructure + reliability + moving + low/high)`, from the game's "Hourly Recovery" tooltip and hourly readings; marching only lowers the regain |
 | O5 | Land movement: how far a division gets each hour and how long an edge is | **done 2026-12-10** from hourly plain-text saves: progress `speed / 4` an hour, carried over; edge = sum of `movement_cost / 3` over the 8-connected pixel line with `terrain.bmp` terrain (7 of 10 edges exact); no infrastructure penalty seen |
-| O8 | Research and production: points, ahead-of-time days, line output and efficiency | **done 2026-12-10** from the research screen and daily plain-text saves: points `110 × cost`, the wiki's shrinking penalty to the day (we count one day more); powered output 4.5 per factory, efficiency step `0.001 × cap² / current`, carry-over, unused slots −1 a day down to 10 |
+| O8 | Research and production: points, ahead-of-time days, line output and efficiency | **done 2026-12-10** from the research screen and daily plain-text saves: points `110 × cost`, the wiki's shrinking penalty to the day (we count one day more); powered output 4.5 per factory, efficiency step `0.001 × cap² / current`, carry-over, unused slots −1 a day down to 10; starting lines of the orders of battle and state owners from the start save |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 | M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **done 2026-12-02**: 8 shots in `target/m6/original/`; the map wraps; terrain map mode keeps the political colours (see below) |
@@ -595,6 +595,18 @@ Production: daily saves 4 to 10 January. Poland's line 43 (1 factory at 50%, cos
 Guangxi 4.5000 (stability 50%, no modifiers), Poland 4.51268, most others 1.15 to 5.66. `energy_production_cost`:
 need 0 for all 439 countries. The orders of battle start lines (`history/units/POL_1936.txt`, `instant_effect`,
 `add_equipment_production` with `efficiency = 100`), which the first save shows at the country's cap (50 or 53).
+
+Start save (read again on 2026-12-10 from the run's first save, 1 January 1936 12:00, before it was deleted): the
+starting lines of the orders of battle. Germany's eight lines are `GER_1936_nsb`'s five, then `GER_1936_air_bba`'s
+three, in file order; each shows `progress` × cost plus one day of output (line 1, rifles: 0.1 × 0.5 + 5.283 × 5 =
+26.465, 52 rifles and `produced=0.465`; line 2: 0.3 × 4 + 5.283 = 6.483, `produced=2.483`), used slots one growth
+step above `efficiency` (50 → 50.05618 at cap 53) and the rest one point below (49). Poland's `efficiency = 100`
+lines start at the cap (53 and 50). Three days later Germany's third line, raised from 1 to 4 factories, had slots
+50, 48.10412, 48.10412: the added slots kept their decayed efficiency. Line counts per country equal ours for all
+countries once the designs we skip are counted (169 lines: 145 opened, 24 designs; `cargo run -p sim --example
+start_lines`). The same save gave the owners of all 1081 states (equal to ours once undated `IF` chains and the
+`1936.1.1` blocks of the state histories run) and the divisions per country (1218; ours 1204, see
+`docs/M8_SLICE.md`).
 
 Result: see `docs/CANON.md`, "Research" and "Production"; tests `crates/sim/src/research.rs`
 (`oracle_o8_research_days_ahead_of_time`), `crates/sim/src/production.rs` (`oracle_o8_efficiency_steps`,

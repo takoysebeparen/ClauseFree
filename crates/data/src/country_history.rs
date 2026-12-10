@@ -76,8 +76,8 @@ pub struct CountryHistory {
     pub sub_doctrines: Vec<String>,
     /// Dated blocks, applied by the script VM at their date. Only the dates are kept.
     pub dated: Vec<Date>,
-    /// The undated top-level effects that set the order of battle or technologies, with the `if` chains around them,
-    /// in file order (see the module documentation).
+    /// The undated top-level effects that set the orders of battle (land, air, naval) or technologies, with the `if`
+    /// chains around them, in file order (see the module documentation).
     pub start_script: Vec<StartEffect>,
 }
 
@@ -86,6 +86,8 @@ pub struct CountryHistory {
 pub enum StartTrigger {
     /// `has_dlc = "<name>"`.
     HasDlc(String),
+    /// `is_tutorial = yes/no`: a game started from the menu is not the tutorial, so `is_tutorial = no` holds.
+    IsTutorial(bool),
     And(Vec<StartTrigger>),
     Or(Vec<StartTrigger>),
     /// True when none of them is.
@@ -111,8 +113,35 @@ pub enum StartEffect {
     SetTechnology(NumberList),
     /// `create_equipment_variant = { ... }`.
     CreateVariant(VariantDef),
+    /// `set_air_oob = <name>`.
+    SetAirOob(String),
+    /// `set_naval_oob = <name>`.
+    SetNavalOob(String),
+    /// `add_equipment_production = { ... }` (in the `instant_effect` of orders of battle).
+    AddProduction(ProductionDef),
     /// An `if` chain: the first branch whose limit holds runs.
     If(Vec<StartBranch>),
+}
+
+/// `add_equipment_production` (`documentation/effects_documentation.md`): "Creates a new production line for the input
+/// equipment". Every field but the equipment type is optional.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProductionDef {
+    /// `equipment = { type = ... }`.
+    pub equipment: String,
+    /// `equipment = { creator = ... }`.
+    pub creator: Option<String>,
+    /// `equipment = { version_name = ... }`: a design (variant) of the type.
+    pub version_name: Option<String>,
+    pub requested_factories: Option<i64>,
+    /// `progress`: a share of one unit's production cost (oracle O8).
+    pub progress: Option<Fixed>,
+    /// `efficiency`: of every factory slot, in percent (oracle O8; the documentation's example writes `0.1`).
+    pub efficiency: Option<Fixed>,
+    /// `amount`: how many units to make (the save writes `amount=-1` for lines without one).
+    pub amount: Option<i64>,
+    /// `industrial_manufacturer = mio:<organization>`, without the prefix.
+    pub manufacturer: Option<String>,
 }
 
 /// `create_equipment_variant` (`documentation/effects_documentation.md`): a design of an equipment type with modules
@@ -147,6 +176,12 @@ pub struct StartState {
     pub technologies: NumberList,
     /// Every `create_equipment_variant` run, in order.
     pub variants: Vec<VariantDef>,
+    /// The last air order of battle set.
+    pub air_oob: Option<String>,
+    /// The last naval order of battle set.
+    pub naval_oob: Option<String>,
+    /// Every `add_equipment_production` run, in order.
+    pub production: Vec<ProductionDef>,
 }
 
 /// A trigger that only the script VM can evaluate decided an order of battle.
@@ -164,6 +199,7 @@ impl StartTrigger {
     pub fn eval(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, UnknownTrigger> {
         match self {
             StartTrigger::HasDlc(name) => Ok(has_dlc(name)),
+            StartTrigger::IsTutorial(yes) => Ok(!*yes),
             StartTrigger::And(list) => all(list, has_dlc),
             StartTrigger::Or(list) => {
                 for t in list {
@@ -187,7 +223,7 @@ impl StartTrigger {
 }
 
 /// AND of `list`, stopping at the first false trigger.
-fn all(list: &[StartTrigger], has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, UnknownTrigger> {
+pub(crate) fn all(list: &[StartTrigger], has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, UnknownTrigger> {
     for t in list {
         if !t.eval(has_dlc)? {
             return Ok(false);
@@ -196,34 +232,46 @@ fn all(list: &[StartTrigger], has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, Un
     Ok(true)
 }
 
-impl CountryHistory {
-    /// Runs the [`CountryHistory::start_script`] with `has_dlc(name)` telling which DLC are present.
-    pub fn start(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<StartState, UnknownTrigger> {
-        fn run(
-            effects: &[StartEffect],
-            has_dlc: &dyn Fn(&str) -> bool,
-            state: &mut StartState,
-        ) -> Result<(), UnknownTrigger> {
-            for effect in effects {
-                match effect {
-                    StartEffect::SetOob(name) => state.oob = Some(name.clone()),
-                    StartEffect::SetTechnology(list) => state.technologies.extend(list.iter().cloned()),
-                    StartEffect::CreateVariant(v) => state.variants.push(v.clone()),
-                    StartEffect::If(branches) => {
-                        for b in branches {
-                            if all(&b.limit, has_dlc)? {
-                                run(&b.body, has_dlc, state)?;
-                                break;
-                            }
+/// Runs start effects (a country history's [`CountryHistory::start_script`], an order of battle's `instant_effect`)
+/// with `has_dlc(name)` telling which DLC are present.
+pub fn run_start_effects(
+    effects: &[StartEffect],
+    has_dlc: &dyn Fn(&str) -> bool,
+) -> Result<StartState, UnknownTrigger> {
+    fn run(
+        effects: &[StartEffect],
+        has_dlc: &dyn Fn(&str) -> bool,
+        state: &mut StartState,
+    ) -> Result<(), UnknownTrigger> {
+        for effect in effects {
+            match effect {
+                StartEffect::SetOob(name) => state.oob = Some(name.clone()),
+                StartEffect::SetTechnology(list) => state.technologies.extend(list.iter().cloned()),
+                StartEffect::CreateVariant(v) => state.variants.push(v.clone()),
+                StartEffect::SetAirOob(name) => state.air_oob = Some(name.clone()),
+                StartEffect::SetNavalOob(name) => state.naval_oob = Some(name.clone()),
+                StartEffect::AddProduction(p) => state.production.push(p.clone()),
+                StartEffect::If(branches) => {
+                    for b in branches {
+                        if all(&b.limit, has_dlc)? {
+                            run(&b.body, has_dlc, state)?;
+                            break;
                         }
                     }
                 }
             }
-            Ok(())
         }
-        let mut state = StartState::default();
-        run(&self.start_script, has_dlc, &mut state)?;
-        Ok(state)
+        Ok(())
+    }
+    let mut state = StartState::default();
+    run(effects, has_dlc, &mut state)?;
+    Ok(state)
+}
+
+impl CountryHistory {
+    /// Runs the [`CountryHistory::start_script`] ([`run_start_effects`]).
+    pub fn start(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<StartState, UnknownTrigger> {
+        run_start_effects(&self.start_script, has_dlc)
     }
 
     /// The order of battle the country starts with: [`CountryHistory::start`]'s.
@@ -242,7 +290,7 @@ fn is_continuation(key: &str) -> bool {
 
 /// The start effects of `block`, in order. `else_if` / `else` entries directly inside are not effects of this block
 /// (they continue the enclosing chain) and are skipped.
-fn start_effects(block: &Block<'_>) -> Vec<StartEffect> {
+pub(crate) fn start_effects(block: &Block<'_>) -> Vec<StartEffect> {
     let entries: Vec<&Entry<'_>> = block.entries().collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -253,6 +301,15 @@ fn start_effects(block: &Block<'_>) -> Vec<StartEffect> {
             if let Some(s) = e.value.as_scalar() {
                 out.push(StartEffect::SetOob(s.unescaped().into_owned()));
             }
+        } else if key == "set_air_oob" || key == "set_naval_oob" {
+            if let Some(s) = e.value.as_scalar() {
+                let name = s.unescaped().into_owned();
+                out.push(if key == "set_air_oob" {
+                    StartEffect::SetAirOob(name)
+                } else {
+                    StartEffect::SetNavalOob(name)
+                });
+            }
         } else if key == "set_technology" {
             if let Some(b) = e.value.as_block() {
                 out.push(StartEffect::SetTechnology(technology_levels(b)));
@@ -260,6 +317,10 @@ fn start_effects(block: &Block<'_>) -> Vec<StartEffect> {
         } else if key == "create_equipment_variant" {
             if let Some(v) = e.value.as_block().and_then(variant_def) {
                 out.push(StartEffect::CreateVariant(v));
+            }
+        } else if key == "add_equipment_production" {
+            if let Some(p) = e.value.as_block().and_then(production_def) {
+                out.push(StartEffect::AddProduction(p));
             }
         } else if key.eq_ignore_ascii_case("if") {
             let mut branches = branch_chain(e, false);
@@ -311,6 +372,25 @@ fn variant_def(block: &Block<'_>) -> Option<VariantDef> {
     })
 }
 
+/// An `add_equipment_production` block; `None` without an equipment type.
+fn production_def(block: &Block<'_>) -> Option<ProductionDef> {
+    fn text<'a>(block: &'a Block<'_>, key: &str) -> Option<std::borrow::Cow<'a, str>> {
+        block.entries().filter(|e| e.key.text == key).filter_map(|e| e.value.as_scalar()).last().map(|s| s.unescaped())
+    }
+    let number = |key: &str| text(block, key).and_then(|v| Fixed::parse(&v).ok());
+    let equipment = block.entries().filter(|e| e.key.text == "equipment").filter_map(|e| e.value.as_block()).last()?;
+    Some(ProductionDef {
+        equipment: text(equipment, "type")?.into_owned(),
+        creator: text(equipment, "creator").map(|c| c.into_owned()),
+        version_name: text(equipment, "version_name").map(|c| c.into_owned()),
+        requested_factories: number("requested_factories").map(|n| n.trunc()),
+        progress: number("progress"),
+        efficiency: number("efficiency"),
+        amount: number("amount").map(|n| n.trunc()),
+        manufacturer: text(block, "industrial_manufacturer").and_then(|t| t.strip_prefix("mio:").map(str::to_string)),
+    })
+}
+
 /// `<tech> = <level>` entries of a `set_technology` block whose value is a number; `popup = no` is not one.
 fn technology_levels(block: &Block<'_>) -> NumberList {
     block
@@ -343,13 +423,19 @@ fn branch_chain(entry: &Entry<'_>, is_else: bool) -> Vec<StartBranch> {
     chain
 }
 
-fn triggers(block: &Block<'_>) -> Vec<StartTrigger> {
+pub(crate) fn triggers(block: &Block<'_>) -> Vec<StartTrigger> {
     block
         .entries()
         .map(|e| {
             let key = e.key.text;
             let nested = || e.value.as_block().map(triggers).unwrap_or_default();
-            if key.eq_ignore_ascii_case("has_dlc") {
+            if key.eq_ignore_ascii_case("is_tutorial") {
+                match e.value.as_scalar().map(|s| s.text) {
+                    Some("yes") => StartTrigger::IsTutorial(true),
+                    Some("no") => StartTrigger::IsTutorial(false),
+                    _ => StartTrigger::Other(key.to_string()),
+                }
+            } else if key.eq_ignore_ascii_case("has_dlc") {
                 match e.value.as_scalar() {
                     Some(s) => StartTrigger::HasDlc(s.unescaped().into_owned()),
                     None => StartTrigger::Other(key.to_string()),

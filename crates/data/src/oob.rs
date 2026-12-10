@@ -2,7 +2,9 @@
 //!
 //! An OOB file is loaded at game start when a country history runs `oob = "<file name>"`; this module reads every
 //! file into an [`OobDef`] keyed by its file stem (`GER_1936`). It reads the land part (division templates and
-//! divisions). Fleets, air wings, starting production (`instant_effect`) and officers are reported as deferred.
+//! divisions) and the starting production lines (`add_equipment_production` in `instant_effect`, with the `if`
+//! chains around them). Fleets, air wings, the other effects of `instant_effect` and officers are reported as
+//! deferred.
 //!
 //! Source: the files (key inventory of revisions `7c6c1c59` and `8873ec77`, 609 files, 5074 divisions, 804 templates).
 
@@ -12,6 +14,7 @@ use clausewitz::{Block, Entry};
 use common::Fixed;
 use vfs::Vfs;
 
+use crate::country_history::{StartEffect, start_effects};
 use crate::provinces::ProvinceId;
 use crate::report::{IssueKind, Report};
 use crate::source::{Ctx, Fields, Source, evaluation_order};
@@ -76,6 +79,9 @@ pub struct OobDef {
     pub start_equipment_factor: Option<Fixed>,
     pub templates: Vec<DivisionTemplateDef>,
     pub divisions: Vec<DivisionDef>,
+    /// The `add_equipment_production` effects of `instant_effect` blocks with their `if` chains, in file order (run
+    /// them with [`crate::country_history::run_start_effects`]).
+    pub instant_effect: Vec<StartEffect>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -144,8 +150,16 @@ pub fn parse_file(src: &Source, report: &mut Report) -> OobDef {
         uf.defer_matching(|k| k == "fleet");
         uf.finish(&mut ctx);
     }
-    // Air wings, starting production (script) and colonial templates (script) come later.
-    top.defer_matching(|k| matches!(k, "air_wings" | "instant_effect" | "create_colonial_division_template"));
+    for e in top.take_all("instant_effect") {
+        let Some(b) = ctx.block(e, "oob.instant_effect") else { continue };
+        oob.instant_effect.extend(start_effects(b));
+        // Other effects wait for the script VM.
+        if b.entries().any(|x| !matches!(x.key.text, "add_equipment_production" | "if" | "else_if" | "else")) {
+            ctx.issue(e.span, "oob.instant_effect", IssueKind::Deferred);
+        }
+    }
+    // Air wings and colonial templates (script) come later.
+    top.defer_matching(|k| matches!(k, "air_wings" | "create_colonial_division_template"));
     top.finish(&mut ctx);
     oob
 }
