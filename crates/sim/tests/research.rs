@@ -43,13 +43,15 @@ fn research_on_game_data() {
     // infantry_weapons1 leads to infantry_weapons2 (research_cost 1.5, start_year 1938).
     assert_eq!(pol.can_start(r, "infantry_weapons2"), Ok(()));
     assert_eq!(pol.can_start(r, "infantry_weapons1"), Err(Blocked::AlreadyKnown));
-    // Two years ahead at the start: +400%, so 165 × 5 = 825 days at that rate.
+    // Two years ahead at the start (1 January 1936, 12:00, 12 hours less): just over a fifth of a point a day;
+    // none from 1938.
     let iw2 = &r.techs["infantry_weapons2"];
     assert_eq!(iw2.cost, f("1.5"));
     assert_eq!(iw2.parents, ["infantry_weapons1"]);
-    assert_eq!(r.daily_progress(iw2, Fixed::ZERO, world.time), Fixed::ONE.checked_div(f("825")).unwrap_or(Fixed::ZERO));
+    assert_eq!(r.daily_points(iw2, Fixed::ZERO, world.time), f("0.2001"));
     let in_1938 = GameTime(1938 * sim::time::HOURS_PER_YEAR);
-    assert_eq!(r.daily_progress(iw2, Fixed::ZERO, in_1938), Fixed::ONE.checked_div(f("165")).unwrap_or(Fixed::ZERO));
+    assert_eq!(r.daily_points(iw2, Fixed::ZERO, in_1938), Fixed::ONE);
+    assert_eq!(r.points_needed(iw2), f("165"));
 
     // Technologies behind an `allow` trigger wait for the script VM.
     let allowed = db.technologies.list.iter().filter(|t| t.has_script("allow")).count();

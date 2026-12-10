@@ -36,7 +36,8 @@ done: crate `dds`; step 5 first version: terrain view; step 6 border lines, stra
 1. Land combat (M4): accuracy tuning was closed after O4 (2026-12-01, `docs/CANON.md`); wire the existing combat
    into the slice rather than tune it further. **Done 2026-12-07** (`docs/M8_SLICE.md`).
 2. Movement of units, production and research, each checked against the oracle to a documented tolerance.
-   Movement: first version done 2026-12-07, oracle O5 still to run.
+   Movement: first version done 2026-12-07, measured by oracle O5 on 2026-12-10. Research and production: first
+   versions 2026-12-10, core measured by oracle O8.
 3. Only the parts of M5 (script) the slice needs.
 4. A minimal interface (not M7).
 5. The benchmark: the same scenario over a long span of in-game time, ours against the original on the same machine.

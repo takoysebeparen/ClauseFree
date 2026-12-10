@@ -1256,44 +1256,55 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   split of the loop changes no result of `battle_with`)
 
 ### Land movement
-- Status: wiki-only and guesses; oracle O5 (movement times) not yet run
+- Status: partly measured by oracle O5 (2026-12-10: edge lengths and hourly progress of AI divisions read from hourly
+  plain-text saves); the rest wiki-only and guesses
 - Source: wiki ("Terrain", "Paths", read 2026-12-07): the path between two adjacent provinces is the straight line
-  between their centres, traced on a pixel grid so that diagonal lines are longer; its terrain and length give its
-  movement cost; a terrain's movement cost "increases the distance units have to travel by this factor"
-  (`movement_cost` in `common/terrain/00_terrain.txt`: plains 1.0, forest and hills 1.5, mountain and marsh 2.0,
-  urban 1.2, desert 1.05, water 1.0); amphibious landings have a fixed path cost of 24 pixels
-  (`AMPHIBIOUS_INVADE_MOVEMENT_COST = 24.0`, "total progress cost of movement"), which suggests that progress is
-  counted in pixels. Defines: `NGame.MAP_SCALE_PIXEL_TO_KM = 7.114` (5632 pixels ≈ 40 066 km, the equator);
-  `NMilitary`: `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT = -0.05` ("per infrastructure below maximum"),
-  `COMBAT_MOVEMENT_SPEED = 0.33` ("speed reduction base modifier in combat"), `RETREAT_SPEED_FACTOR = 0.25` ("speed
-  bonus when retreating"), `ZERO_ORG_MOVEMENT_MODIFIER = -0.8` ("speed impact at 0 org"), `LOW_ORG_FOR_ATTACK = 0.3`
-  ("at what org % we start affecting speed when doing hostile moves. scales down ZERO_ORG_MOVEMENT_MODIFIER"),
-  `ORG_LOSS_FACTOR_ON_CONQUER = 0.2` ("percentage of (max) org loss on taking enemy province"). The infrastructure
-  building is the one marked `infrastructure = yes` (`level_cap = { state_max = 5 }`).
+  between their centres, traced on a pixel grid; its terrain and length give its movement cost; a terrain's movement
+  cost "increases the distance units have to travel by this factor" (`movement_cost` in
+  `common/terrain/00_terrain.txt`: plains 1.0, forest and hills 1.5, mountain and marsh 2.0, urban 1.2, desert 1.05,
+  water 1.0). Defines: `NGame.MAP_SCALE_PIXEL_TO_KM = 7.114`; `NMilitary`: `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT =
+  -0.05` ("per infrastructure below maximum"), `COMBAT_MOVEMENT_SPEED = 0.33` ("speed reduction base modifier in
+  combat"), `RETREAT_SPEED_FACTOR = 0.25` ("speed bonus when retreating"), `ZERO_ORG_MOVEMENT_MODIFIER = -0.8`
+  ("speed impact at 0 org"), `LOW_ORG_FOR_ATTACK = 0.3` ("at what org % we start affecting speed when doing hostile
+  moves. scales down ZERO_ORG_MOVEMENT_MODIFIER"), `ORG_LOSS_FACTOR_ON_CONQUER = 0.2` ("percentage of (max) org loss
+  on taking enemy province"); `LAND_SPEED_MODIFIER = 0.05` ("basic speed control").
+- Measured (O5, `oracle/README.md`): a division's save keeps `location`, `previous` and `movement_progress`; progress
+  grows by a constant each hour and what is left beyond an edge carries to the next (24.17003 on an edge of 24 left
+  0.17003). Infantry of 4 km/h (Soviet "Strelkovaya Diviziya", 9 infantry and support artillery) gained 1.0 an hour,
+  cavalry 1.25: **progress per hour = speed / 4**. Edge lengths (progress before + gain − progress after) of 10 land
+  edges: **the sum over the 8-connected pixel line between the two centres, both ends included, of `movement_cost /
+  3`** of each pixel; with the terrain of the province each pixel belongs to, 5 edges match to the last digit (13
+  forest pixels 6.5; 10 and 7 hill pixels 5 and 3.5) and 5 are 1 to 3 pixels of other terrain off (an urban-to-hills
+  edge is longer than all-hills, so the game probably reads each pixel's terrain from `terrain.bmp`; unmeasured).
+  The province centres we compute equalled the game's unit positions (`map/unitstacks.txt`) for all 20 provinces.
+  Infantry entering provinces 1 to 3 infrastructure levels below the maximum moved at full speed: **the
+  infrastructure penalty is not applied** (what `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT` does is unknown). The old
+  hypothesis (4-connected line, `speed / MAP_SCALE_PIXEL_TO_KM`) was 3 to 5 times slower than the game and is
+  dropped. Sea moves (naval transport) gained 0.54 to 0.60 an hour; not modelled.
 - Ours (`sim::movement`): the graph has the land provinces outside `impassable` states, joined where their pixels
   touch (not across the left-right seam) and by `sea` lines of `adjacencies.csv`, minus `impassable` lines (10 028
-  provinces, 26 508 edges, 146 sea crossings, 92 borders removed with the installed game, `0fd124c5`). Guesses:
-  - a centre is the mean of the province's pixels, rounded down;
-  - the line is traced in 4-connected steps (length `|dx| + |dy|`), each pixel weighing its province's terrain
-    `movement_cost`; the cost is computed once per pair (from the lower id) and used both ways; the median edge
-    is 26 pixels (185 km, 46 hours at 4 km/h);
-  - a division covers `speed × max(0, 1 + modifiers) / MAP_SCALE_PIXEL_TO_KM` pixels an hour, the modifiers added:
-    infrastructure below maximum of the province entered (start level), the retreat bonus, and low organisation
-    (`ZERO_ORG_MOVEMENT_MODIFIER` at 0 organisation; on hostile moves scaled from 0 at `LOW_ORG_FOR_ATTACK` of full
-    organisation to the full value at 0); progress beyond the province is not carried over; a new order starts at 0;
+  provinces, 26 508 edges, 146 sea crossings, 92 borders removed with the installed game, `0fd124c5`); edge costs
+  and hourly progress as measured above (`PIXEL_COST_DIVISOR = 3`, `SPEED_DIVISOR = 4`), the progress multiplied by
+  `max(0, 1 + modifiers)`. Guesses:
+  - a centre is the mean of the province's pixels, rounded down; the line's pixels are rounded as in
+    `movement::trace_cost`; each pixel takes its province's terrain; the cost is computed once per pair (from the
+    lower id) and used both ways;
+  - the modifiers: the retreat bonus and low organisation (`ZERO_ORG_MOVEMENT_MODIFIER` at 0 organisation; on hostile
+    moves scaled from 0 at `LOW_ORG_FOR_ATTACK` of full organisation to the full value at 0);
+  - at most one province a hour; what is left at the end of a path is dropped; a new order starts at 0;
   - while attacking a defended province progress is multiplied by `COMBAT_MOVEMENT_SPEED` and capped at the edge
     cost, so the division enters only when no defender is left;
   - paths are the cheapest through provinces controlled by the owner or by a country at war with it (ties to the
     lower id); entering an enemy-controlled province takes control of it (`World::province_control`; the state
     controllers and the political map do not follow yet) and costs `ORG_LOSS_FACTOR_ON_CONQUER` of full
     organisation.
+- Unexplained: one infantry division of the same 4 km/h template gained 0.75 an hour (weather, supply or
+  organisation?); `LAND_SPEED_MODIFIER` and `MAP_SCALE_PIXEL_TO_KM` play no part we could see.
 - Organisation while moving and at rest: see "Organisation regain" (oracle O7).
-- Not modelled yet: rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather, fuel, attrition, strategic
-  redeployment, naval transport, the empty-type adjacencies with rules (7, triggers), `LAND_SPEED_MODIFIER = 0.05`
-  ("basic speed control", its use unknown: if it scales speed, our times are off by a constant factor, which O5
-  will show).
-- Test: `crates/sim/src/movement.rs` (line tracing, paths), `crates/sim/tests/slice.rs`,
-  `crates/sim/tests/slice_real.rs` (the graph is symmetric, every starting division stands on it)
+- Not modelled yet: per-pixel terrain from `terrain.bmp`, rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather,
+  fuel, attrition, strategic redeployment, naval transport, the empty-type adjacencies with rules (7, triggers).
+- Test: `crates/sim/src/movement.rs` (line tracing with the O5 edges, paths), `crates/sim/tests/slice.rs` (carry-over,
+  infrastructure), `crates/sim/tests/slice_real.rs` (the graph is symmetric, every starting division stands on it)
 
 ### Organisation regain
 - Status: **verified** by oracle O7 (2026-12-09, `0fd124c5`, all DLC) for six-battalion infantry at infrastructure
@@ -1327,38 +1338,41 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   (O7 on game data), `crates/sim/tests/division.rs` (O3/O3b recovery and reliability), `crates/sim/tests/slice.rs`
 
 ### Research
-- Status: wiki-only (first version 2026-12-10, not yet measured by an oracle)
+- Status: core measured by oracle O8 (2026-12-10: the research screen and plain-text saves of a 1936 game)
 - Source: defines `NTechnology.BASE_TECH_COST = 110` ("Base cost for a tech. multiplied with tech cost and ahead of
   time penalties"), `BASE_YEAR_AHEAD_PENALTY_FACTOR = 2`, `BASE_RESEARCH_POINTS_SAVED = 30` ("Base amount of research
   points a country can save per slot"), `MIN_RESEARCH_SPEED = 0.1`, `NCountry.BASE_RESEARCH_SLOTS = 2`; the
   technology files; country history `set_research_slots`; wiki pages "Research" and "Technology modding" (read
   2026-12-09) as hypotheses.
-- Ours (`sim::research`): a technology takes `BASE_TECH_COST × research_cost` days at normal speed; research speed
-  bonuses add up and divide that time; the speed never falls below `MIN_RESEARCH_SPEED`. Each day progress grows by
-  `(1 + bonus) / (days × (1 + BASE_YEAR_AHEAD_PENALTY_FACTOR × years ahead))`, with the years ahead recomputed every
-  day (the wiki's script), so the penalty shrinks while the research runs. An empty slot saves days up to
-  `BASE_RESEARCH_POINTS_SAVED`; they are spent on the next technology put in it. A technology needs one of the
-  technologies whose `path` leads to it (if any), all of its `dependencies` and none of its `XOR`. Countries start
-  with the technologies of their history (with DLC `if` blocks run) and its top-level `set_research_slots`, else
-  `BASE_RESEARCH_SLOTS`.
-- Conflict: the wiki's "Technology modding" says `research_cost = 1` is 100 days; the define and the wiki's
-  "Research" page say 110. We use the define.
-- **Guesses:** a technology becomes current on 1 January of its `start_year`; an idle slot saves one day a day;
-  saved days count at the rate of the day they are spent; progress past completion is lost; progress on a
-  technology taken out of its slot is kept; completion is checked right after each day's progress (so 110 days of
-  `1/110`, cut to five decimals, need a 111th day: the original's rounding is unmeasured).
+- Measured (O8, `oracle/README.md`): the saves keep each technology's `research_points`; a researched one of cost
+  1.5 has 165, so a technology needs `BASE_TECH_COST × research_cost` points (the wiki's "100 days" for cost 1 is
+  wrong). A slot adds `1 + bonus` points a day: Poland (no bonus) +1, Albania +1.05, Germany +1.01. The research
+  screen showed, for Poland on 10 January 1936 at 15:00, 537 days for `infantry_weapons2` (cost 1.5, 1938), 888 for
+  `improved_infantry_weapons` (2, 1939), 1143 for `improved_infantry_weapons_2` (2, 1940), 971 for
+  `support_weapons3` (1.5, 1940), and 535 days for the first on 13 January at 20:00; the slots showed 100, 155 and
+  210 days left after 10 points. The continuous form of the wiki's shrinking penalty (each day's points divided by
+  `1 + 2 × years until 1 January of start_year`) gives 537.3, 888.1, 1143.7, 971.7 and 535.4: the screen shows its
+  whole part. A technology becomes current on 1 January of its `start_year` (the five fits need that date).
+- Ours (`sim::research`): progress in research points as above, counted at each midnight with the day's penalty.
+  An empty slot saves days up to `BASE_RESEARCH_POINTS_SAVED`; they are spent on the next technology put in it. A
+  technology needs one of the technologies whose `path` leads to it (if any), all of its `dependencies` and none of
+  its `XOR`. Countries start with the technologies of their history (with DLC `if` blocks run) and its top-level
+  `set_research_slots`, else `BASE_RESEARCH_SLOTS` (Poland 3, Germany 4: the save's `research_slot` agrees).
+- **Guesses:** our daily count finishes the five technologies above one day later than the screen's number (538 for
+  537); whether the game finishes on that day or the one before is unmeasured (it needs a research run to its end).
+  An idle slot saves one day a day; saved days count at the rate of the day they are spent; progress past
+  completion is lost; progress on a technology taken out of its slot is kept (the O8 attempt to swap a slot opened
+  the design-organisation dialog and was not finished).
 - Not modelled yet: every research bonus (ideas, technologies such as `research_speed_factor`, difficulty, laws,
   design teams, licences, technology sharing, limited-use and ahead-of-time bonuses), `research_cost_coeff` of paths,
   what a `dependencies` value means; technologies with an `allow` trigger (133, mostly `always = no` and special
   projects) or `is_special_project_tech`, and those outside a non-doctrine research folder, cannot be chosen; a
   completed technology only becomes known (its unlocks and modifiers do not reach the world yet).
-- **To measure (oracle):** the research screen's days for a technology at the start (no penalty, one and two years
-  ahead), with and without a research bonus; days saved by an idle slot; what happens to progress when a slot
-  changes.
-- Test: `crates/sim/src/research.rs`, `crates/sim/tests/research.rs` (game data), `crates/sim/tests/slice.rs`
+- Test: `crates/sim/src/research.rs` (`oracle_o8_research_days_ahead_of_time`), `crates/sim/tests/research.rs`
+  (game data), `crates/sim/tests/slice.rs`
 
 ### Production
-- Status: wiki-only (first version 2026-12-10, not yet measured by an oracle)
+- Status: core measured by oracle O8 (2026-12-10: production lines of every country in daily plain-text saves)
 - Source: defines `NProduction.BASE_FACTORY_SPEED_MIL = 3.5`, `POWERED_FACTORY_SPEED_MIL = 4.5`,
   `BASE_FACTORY_START_EFFICIENCY_FACTOR = 10` and `BASE_FACTORY_MAX_EFFICIENCY_FACTOR = 50` ("expressed in %"),
   `BASE_FACTORY_EFFICIENCY_GAIN = 1`, `BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR = 0.1`,
@@ -1366,30 +1380,38 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   `MAX_MIL_FACTORIES_PER_LINE = 150`; buildings with `military_production = 1` (`arms_factory`); the equipment
   files and `common/units/equipment/_documentation.md` (land, naval and air `type`s, `max_military_factories`,
   `can_be_produced`); state history `buildings`; wiki "Production" (read 2026-12-10) as hypotheses.
-- Ours (`sim::production`): each day a used military factory adds `BASE_FACTORY_SPEED_MIL × efficiency` of
-  production cost to its line, and a unit goes to the stockpile for each `build_cost_ic` reached. Efficiency is kept
-  per factory slot, starts at the base and grows by `0.001 × cap² / current` (wiki) up to the cap. Lines take the
-  country's factories in their order, each at most `MAX_MIL_FACTORIES_PER_LINE` or the equipment's
-  `max_military_factories`. Equipment can be produced if it is not an archetype, not `is_buildable = no`, has a
-  positive cost, no module slots, no `can_be_produced` trigger, only land, air or `train` types (the wiki says
-  military factories make railway equipment), and a technology the country knows enables it without a condition.
-  States start with the undated levels of their military factory buildings (Brandenburg 5); our count gives
-  Germany 28 and Poland 11 at the start.
+- Measured (O8, `oracle/README.md`): a line in the save has `produced`, `active_factories`, `speed` (output a day),
+  `cost` and `factory_efficiencies` (all 150 slots, in percent to five decimals). Day to day: the day's output is
+  the previous `speed` (efficiency before that day's growth) and what is left over carries (1.82532 + 2.25634 − 4 =
+  0.08166); `speed` = output per factory × sum of the used slots' efficiencies / 100; efficiency grows by `0.001 ×
+  cap² / current` (cap 50: step × efficiency = 2.500 ± 0.0006 every day; cap 53 lines give 2.8096, 0.02% off,
+  so the game computes with more precision than it writes); unused slots lose 1 point a day and stop at 10. No
+  country lacked energy in January 1936 (`energy_production_cost` need 0 for all 439), and Guangxi, with no
+  modifiers at stability 50%, made exactly 4.5 a day per factory at 100%: the base is `POWERED_FACTORY_SPEED_MIL`.
+  Other countries ranged from 1.15 to 5.66 (stability, laws, ideas: `stability_good_modifier` and
+  `stability_bad_modifier` in `common/modifiers/00_static_modifiers.txt` give up to +20% and −50%), and caps from
+  15 to 68 (design organisations, ideas). The orders of battle start lines (`instant_effect` with
+  `add_equipment_production`, `efficiency = 100`), which the save shows at the country's cap.
+- Ours (`sim::production`): efficiencies in percent; each day a line adds `POWERED_FACTORY_SPEED_MIL × sum of the
+  used efficiencies / 100` of production cost, then the used slots grow and the unused ones decay as measured; a
+  unit goes to the stockpile for each `build_cost_ic` reached. Lines take the country's factories in their order,
+  each at most `MAX_MIL_FACTORIES_PER_LINE` or the equipment's `max_military_factories`. Equipment can be produced
+  if it is not an archetype, not `is_buildable = no`, has a positive cost, no module slots, no `can_be_produced`
+  trigger, only land, air or `train` types (the wiki says military factories make railway equipment), and a
+  technology the country knows enables it without a condition. States start with the undated levels of their
+  military factory buildings (Brandenburg 5); our count gives Germany 28 and Poland 11 at the start.
 - **Guesses:** the wiki's `0.001` is `BASE_FACTORY_EFFICIENCY_GAIN × BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100`;
-  a day's output uses the efficiency before that day's growth; `EFFICIENCY_LOSS_PER_UNUSED_DAY` is in percentage
-  points and an unused slot does not fall below the base; a country uses the factories of the states it owns and
-  controls (none of an occupied one); production cost left over carries to the next unit; removing a line loses
-  its progress; the order research, then production, within a day.
-- Not modelled yet: energy (when a factory is "powered" and runs at `POWERED_FACTORY_SPEED_MIL`: the defines
-  `BASE_COUNTRY_ENERGY_PRODUCTION`, `RESOURCE_TO_ENERGY_COEFFICIENT`, `BASE_ENERGY_COST`,
-  `ENERGY_SCALING_COST_BY_FACTORY_COUNT` and `ENERGY_COST_CAP` exist but no source says how they combine, so every
-  factory runs at the base speed); factory output and efficiency modifiers; strategic resources
-  (`PRODUCTION_RESOURCE_LACK_PENALTY`); consumer goods and civilian factories; licences; conversion; changing a
-  line's equipment (`BASE_FACTORY_EFFICIENCY_*_CHANGE_FACTOR`); designs (tanks, planes, ships), dockyards, railway
-  guns; starting stockpiles; equipment reaching divisions; buildings inside an `allowed` trigger.
-- **To measure (oracle):** the production screen at the start (military factories of a country, a line's daily
-  output and efficiency after a few days, whether 1936 factories are powered), and units produced over a month.
-- Test: `crates/sim/src/production.rs`, `crates/sim/tests/production.rs` (game data), `crates/sim/tests/slice.rs`
+  a factory added to a line starts at the base (wiki); a country uses the factories of the states it owns and
+  controls (none of an occupied one); removing a line loses its progress; the order research, then production,
+  within a day; the step is cut to five decimals (the game is within 0.00001 a day).
+- Not modelled yet: energy shortage (unpowered factories at `BASE_FACTORY_SPEED_MIL`; how energy is counted is
+  undocumented); factory output, efficiency cap and growth modifiers; the starting lines of the orders of battle;
+  strategic resources (`PRODUCTION_RESOURCE_LACK_PENALTY`); consumer goods and civilian factories; licences;
+  conversion; changing a line's equipment (`BASE_FACTORY_EFFICIENCY_*_CHANGE_FACTOR`); designs (tanks, planes,
+  ships), dockyards, railway guns; starting stockpiles; equipment reaching divisions; buildings inside an `allowed`
+  trigger.
+- Test: `crates/sim/src/production.rs` (`oracle_o8_efficiency_steps`, `oracle_o8_output_carries_over`),
+  `crates/sim/tests/production.rs` (game data), `crates/sim/tests/slice.rs`
 
 ### Map rendering
 - Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses

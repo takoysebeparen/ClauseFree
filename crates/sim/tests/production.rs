@@ -29,7 +29,7 @@ fn production_on_game_data() {
     let p = rules.production.as_ref().unwrap_or_else(|| panic!("production rules"));
     assert_eq!(
         (p.factory_output, p.start_efficiency, p.max_efficiency, p.growth, p.unused_loss, p.max_per_line),
-        (f("3.5"), f("0.1"), f("0.5"), f("0.001"), f("0.01"), 150)
+        (f("4.5"), f("10"), f("50"), f("0.001"), f("1"), 150)
     );
     assert_eq!(p.factory_buildings, ["arms_factory"], "the building with military_production");
 
@@ -57,8 +57,8 @@ fn production_on_game_data() {
     let late = CountryProduction::can_produce(p, &known, "infantry_equipment_2");
     assert_eq!(late, Err(CannotProduce::NotEnabled));
 
-    // Ten factories on rifles for one day: 10 × 3.5 × 10% = 3.5 of cost, seven rifles.
+    // Ten factories on rifles for one day: 4.5 × (10 × 10%) = 4.5 of cost, nine rifles.
     let mut c = CountryProduction { lines: vec![Line::new(p, "infantry_equipment_1", 10)], ..Default::default() };
     c.day(p, 10);
-    assert_eq!(c.stockpile["infantry_equipment_1"], 7);
+    assert_eq!(c.stockpile["infantry_equipment_1"], 9);
 }

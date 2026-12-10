@@ -6,6 +6,8 @@
 #   info                      print the client area's position and size
 #   shot <file.png>           save the client area as PNG (copied from the screen: windows on top show up)
 #   wshot <file.png>          save the client area as PNG from the window itself (PrintWindow), even when covered
+#   sshot <file.png> [width]  wshot scaled down to <width> pixels wide (default 960)
+#   crop <file.png> x y w h   wshot of one part of the client area at full size
 #   click <x> <y>             left click
 #   rclick <x> <y>            right click (on open sea it clears the province selection; on land it opens diplomacy)
 #   move <x> <y>              move the mouse there
@@ -192,6 +194,36 @@ switch ($Action) {
     "wshot" {
         $path = [System.IO.Path]::GetFullPath($Rest[0])
         if (-not [CfWin]::WindowShot($h, $path)) { Write-Error "PrintWindow failed"; exit 6 }
+        Write-Output "saved $path"
+    }
+    "sshot" {
+        # wshot scaled down to <width> pixels (default 960), for reading by eye at lower cost.
+        $path = [System.IO.Path]::GetFullPath($Rest[0])
+        $width = if ($Rest.Count -ge 2) { Get-Int $Rest[1] } else { 960 }
+        $full = "$path.full.png"
+        if (-not [CfWin]::WindowShot($h, $full)) { Write-Error "PrintWindow failed"; exit 6 }
+        $img = [System.Drawing.Image]::FromFile($full)
+        $height = [int]($img.Height * $width / $img.Width)
+        $bmp = New-Object System.Drawing.Bitmap $width, $height
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $g.DrawImage($img, 0, 0, $width, $height)
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose(); $img.Dispose()
+        Remove-Item $full
+        Write-Output "saved $path"
+    }
+    "crop" {
+        # Part of the window at full size: crop <file.png> <x> <y> <width> <height>.
+        $path = [System.IO.Path]::GetFullPath($Rest[0])
+        $full = "$path.full.png"
+        if (-not [CfWin]::WindowShot($h, $full)) { Write-Error "PrintWindow failed"; exit 6 }
+        $img = New-Object System.Drawing.Bitmap $full
+        $rect = New-Object System.Drawing.Rectangle (Get-Int $Rest[1]), (Get-Int $Rest[2]), (Get-Int $Rest[3]), (Get-Int $Rest[4])
+        $part = $img.Clone($rect, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+        $part.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        $part.Dispose(); $img.Dispose()
+        Remove-Item $full
         Write-Output "saved $path"
     }
     "move" {

@@ -29,13 +29,14 @@ recorded in `CANON.md`.
       "Hourly Recovery" tooltip and hourly readings; `HOURLY_ORG_MOVEMENT_IMPACT` lowers the regain by 20%, it does
       not remove organisation. Divisions now carry their recovery rate and average reliability (checked against
       O3, O3b and O6);
-   5. oracle O5: how long an infantry division takes to cross known provinces (plains, forest, a diagonal, low
-      infrastructure, an attack), to test the movement guesses and the unknown `LAND_SPEED_MODIFIER`;
+   5. oracle O5: **done 2026-12-10** from hourly plain-text saves of AI divisions: progress `speed / 4` an hour,
+      carried over; an edge is the sum of `movement_cost / 3` over the 8-connected pixel line (5 of 10 edges exact);
+      no infrastructure penalty seen; the old model was 3 to 5 times too slow and is replaced;
    6. state control following province control, so that the political map shows conquests;
    7. production and research (step 2 of "Current priority" in `ROADMAP.md`), then the minimal interface and the
-      benchmark. **Research: first version 2026-12-10, not yet measured** (`sim::research`, command `Research`, daily
+      benchmark. **Research: 2026-12-10, measured by oracle O8** (`sim::research`, command `Research`, daily
       system): slots from history, days from `BASE_TECH_COST × research_cost` with the ahead-of-time penalty, saved
-      days, prerequisites. CANON: "Research". **Production: first version 2026-12-10, not yet measured**
+      days, prerequisites. CANON: "Research". **Production: 2026-12-10, core measured by oracle O8**
       (`sim::production`, commands `AddProductionLine`, `SetLineFactories`, `RemoveProductionLine`, daily system):
       military factories from state history, lines in order, efficiency per factory, units to a stockpile.
       CANON: "Production".
@@ -62,14 +63,16 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
   slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 43 divisions are left out
   (`World::from_database_reported`); tank designs match O6 for light tanks, other archetypes are unmeasured.
 - Movement: no rivers, supply, weather, attrition, strategic redeployment, naval transport, military access or
-  allies; the speed scale is unmeasured.
+  allies; each pixel takes its province's terrain (the game seems to read `terrain.bmp`: 5 of 10 measured edges are
+  1 to 3 pixels off); one division moving at 0.75 of its speed is unexplained.
 - Organisation regain: no supply penalty or modifiers (technology, doctrine, ideas); the edges of the 25%/80% bands
   are guesses.
 - Research: no research bonuses of any kind; technologies with an `allow` trigger cannot be chosen; a finished
-  technology does not yet change units, equipment or modifiers; the numbers are from defines and the wiki, not
-  measured.
-- Production: every factory at the unpowered speed (the energy rules are unknown); no modifiers, resources,
-  consumer goods or civilian factories; no designs, so tanks, planes and ships cannot be produced; produced
+  technology does not yet change units, equipment or modifiers; our daily count finishes one day after the number
+  the research screen shows (which day the game finishes is unmeasured).
+- Production: every factory powered (true for all countries in January 1936; energy shortage is not modelled); no
+  output, cap or growth modifiers (O8 shows 1.15 to 5.66 a day per factory), resources, consumer goods or civilian
+  factories; the starting lines of the orders of battle are not loaded; no designs, so tanks, planes and ships cannot be produced; produced
   equipment stays in the stockpile and does not refill divisions.
 - Wars have no goals, sides or peace; any command issuer may order any division.
 - The political map still colours states by their starting controller.

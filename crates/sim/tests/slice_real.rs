@@ -45,13 +45,10 @@ fn slice_on_the_real_game() {
     }
     costs.sort();
     let median = costs.get(costs.len() / 2).copied().unwrap_or(Fixed::ZERO);
-    let mv = rules.movement.as_ref().unwrap_or_else(|| panic!("movement rules"));
+    assert!(rules.movement.is_some(), "movement rules");
     let four = Fixed::from_int(4);
-    println!(
-        "edge cost: median {median} pixels = {} km; at 4 km/h {} hours",
-        median * mv.km_per_pixel,
-        (median * mv.km_per_pixel).checked_div(four).unwrap_or(Fixed::ZERO)
-    );
+    let per_hour = four.checked_div(Fixed::from_int(sim::movement::SPEED_DIVISOR)).unwrap_or(Fixed::ONE);
+    println!("edge cost: median {median}; at 4 km/h {} hours", median.checked_div(per_hour).unwrap_or(Fixed::ZERO));
 
     // Every division stands on a province of the graph, controlled by someone.
     let off: Vec<_> = world

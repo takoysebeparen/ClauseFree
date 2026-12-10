@@ -2,20 +2,30 @@
 //!
 //! **Sources and guesses** (`docs/CANON.md`, "Land movement"). The community wiki ("Terrain", "Paths", read
 //! 2026-12-07) says that a path between two adjacent provinces is the straight line between their centres, traced on
-//! a pixel grid so that diagonal lines are longer, and that the terrain along it, with its length, gives its movement
-//! cost; a terrain's `movement_cost` "increases the distance units have to travel by this factor". From that, as a
-//! hypothesis until oracle O5 measures movement:
+//! a pixel grid, and that the terrain along it, with its length, gives its movement cost; a terrain's
+//! `movement_cost` "increases the distance units have to travel by this factor". **Oracle O5** (2026-12-10, hourly
+//! plain-text saves of a 1936 game, `oracle/README.md`) read how far divisions got each hour and how long the edges
+//! they crossed were, and gave:
 //!
-//! - a province's centre is the mean of its pixels, rounded down (guess: the wiki does not say which centre);
-//! - the line is traced as 4-connected pixel steps (so its length is `|dx| + |dy|`, which makes diagonals longer as
-//!   the wiki says); each step costs the `movement_cost` of the terrain of the province the pixel belongs to;
+//! - the length of an edge is the sum over the 8-connected pixel line between the two centres, both ends included,
+//!   of each pixel's `movement_cost / 3` ([`trace_cost`]); with the terrain of the province each pixel belongs to, 5
+//!   of 10 measured edges match to the last digit and the others are 1 to 3 pixels of other terrain off (the game
+//!   may read the terrain of each pixel from `terrain.bmp`; unmeasured);
+//! - a division covers `speed / 4` of that length per hour (speed in km/h): 4 km/h infantry 1.0, 5 km/h cavalry 1.25;
+//!   `MAP_SCALE_PIXEL_TO_KM` plays no part we could see;
+//! - entering provinces 1 to 3 infrastructure levels below the maximum did not slow infantry, so
+//!   `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT` is not applied (its use is unknown);
+//! - one infantry division of the same template moved at 0.75 an hour for a reason not found (weather or supply?).
+//!
+//! Still guesses:
+//!
+//! - a province's centre is the mean of its pixels, rounded down (it equalled the game's unit positions,
+//!   `map/unitstacks.txt`, for all 20 provinces of O5);
 //! - provinces are neighbours where their pixels touch (not across the map's left-right seam, unmeasured), or where
 //!   `map/adjacencies.csv` has a `sea` crossing; `impassable` lines remove a border; provinces of `impassable` states
 //!   are not part of the graph. Lines with an empty type attach a rule whose passage depends on triggers (script
 //!   layer) and are not crossings yet;
-//! - a division covers `speed × factor / MAP_SCALE_PIXEL_TO_KM` of path cost per hour (speed in km/h, cost in
-//!   pixels; `NGame.MAP_SCALE_PIXEL_TO_KM` converts). `factor = 1 + modifiers`, at least 0, the modifiers added:
-//!   `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT` per infrastructure level below the maximum in the province entered,
+//! - `factor = 1 + modifiers` multiplies the hourly progress, at least 0, the modifiers added:
 //!   `RETREAT_SPEED_FACTOR` when retreating, and for low organisation `ZERO_ORG_MOVEMENT_MODIFIER` (at 0
 //!   organisation; on a move into hostile ground it starts below `LOW_ORG_FOR_ATTACK` of full organisation and grows
 //!   linearly to the full value at 0). While attacking a defended province, progress is multiplied by
@@ -313,34 +323,33 @@ impl Network {
     }
 }
 
-/// Cost of the 4-connected pixel line from `a` to `b`: every pixel stepped onto adds `pixel_cost` of it, so a line of
-/// plain pixels costs `|dx| + |dy|`. At a tie the vertical step goes first.
+/// Oracle O5: a pixel of a path costs its terrain's `movement_cost` divided by this (the edge lengths the game's saves
+/// imply are sums of `movement_cost / 3` over the line's pixels).
+pub const PIXEL_COST_DIVISOR: i64 = 3;
+
+/// Oracle O5: path cost a division covers per hour per km/h of speed (4 km/h infantry: 1 an hour; 5 km/h cavalry:
+/// 1.25), as a fraction `1 / SPEED_DIVISOR`.
+pub const SPEED_DIVISOR: i64 = 4;
+
+/// Cost of the 8-connected pixel line from `a` to `b`, both ends included: `n = max(|dx|, |dy|)` and pixel `i` of
+/// `0..=n` at `a + (2·d·i + n·sign(d)) / (2n)` on each axis (division rounding toward zero; how the game rounds is
+/// unmeasured), every pixel adding
+/// `pixel_cost` of it divided by [`PIXEL_COST_DIVISOR`]. Oracle O5: 5 of 10 edges measured to the last digit, the
+/// others within 1 to 3 pixels of other terrain.
 pub fn trace_cost(a: (i64, i64), b: (i64, i64), pixel_cost: impl Fn(i64, i64) -> Fixed) -> Fixed {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let (ax, ay) = (dx.abs(), dy.abs());
-    let (sx, sy) = (dx.signum(), dy.signum());
-    let (mut x, mut y) = a;
-    let (mut ix, mut iy) = (0i64, 0i64);
+    let n = dx.abs().max(dy.abs());
     let mut total = Fixed::ZERO;
-    while ix < ax || iy < ay {
-        // Step along x while the line's next x crossing comes before its next y crossing.
-        if iy >= ay || (ix < ax && (1 + 2 * ix) * ay < (1 + 2 * iy) * ax) {
-            x += sx;
-            ix += 1;
-        } else {
-            y += sy;
-            iy += 1;
-        }
-        total += pixel_cost(x, y);
+    for i in 0..=n {
+        let at = |d: i64| (2 * d * i + n * d.signum()).checked_div(2 * n).unwrap_or(0);
+        total += pixel_cost(a.0 + at(dx), a.1 + at(dy));
     }
-    total
+    total.checked_div(Fixed::from_int(PIXEL_COST_DIVISOR)).unwrap_or(Fixed::ZERO)
 }
 
 /// Movement constants from the defines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MovementRules {
-    pub km_per_pixel: Fixed,
-    pub infrastructure_impact: Fixed,
     pub combat_speed: Fixed,
     pub retreat_bonus: Fixed,
     pub zero_org_modifier: Fixed,
@@ -363,13 +372,7 @@ impl std::error::Error for MissingDefine {}
 impl MovementRules {
     pub fn from_defines(defines: &Defines) -> Result<MovementRules, MissingDefine> {
         let number = |path: &str| defines.number(path).ok_or_else(|| MissingDefine(path.to_string()));
-        let km_per_pixel = number("NDefines.NGame.MAP_SCALE_PIXEL_TO_KM")?;
-        if km_per_pixel <= Fixed::ZERO {
-            return Err(MissingDefine("NDefines.NGame.MAP_SCALE_PIXEL_TO_KM".to_string()));
-        }
         Ok(MovementRules {
-            km_per_pixel,
-            infrastructure_impact: number("NDefines.NMilitary.INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT")?,
             combat_speed: number("NDefines.NMilitary.COMBAT_MOVEMENT_SPEED")?,
             retreat_bonus: number("NDefines.NMilitary.RETREAT_SPEED_FACTOR")?,
             zero_org_modifier: number("NDefines.NMilitary.ZERO_ORG_MOVEMENT_MODIFIER")?,
@@ -393,12 +396,13 @@ pub fn hostile_present(world: &World, owner: Tag, province: ProvinceId) -> bool 
 }
 
 /// Path cost a division covers in one hour on its way into `next`, before any combat factor.
-fn hourly_progress(world: &World, rules: &Rules, mv: &MovementRules, id: DivisionId, next: ProvinceId) -> Fixed {
+fn hourly_progress(world: &World, mv: &MovementRules, id: DivisionId, next: ProvinceId) -> Fixed {
     let Some(d) = world.divisions.get(&id) else { return Fixed::ZERO };
     let Some(stats) = world.templates.get(d.template.0 as usize).map(|t| &t.stats) else { return Fixed::ZERO };
     let Some(speed) = stats.speed else { return Fixed::ZERO };
-    let gap = rules.network.nodes.get(&next).map_or(0, |n| n.infrastructure_gap);
-    let mut modifier = mv.infrastructure_impact * Fixed::from_int(gap);
+    // Oracle O5: infantry entering provinces 1 to 3 infrastructure levels below the maximum moved at full speed, so
+    // `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT` is not applied here.
+    let mut modifier = Fixed::ZERO;
     let retreat = d.retreating();
     if retreat {
         modifier += mv.retreat_bonus;
@@ -414,7 +418,7 @@ fn hourly_progress(world: &World, rules: &Rules, mv: &MovementRules, id: Divisio
         modifier += mv.zero_org_modifier;
     }
     let factor = (Fixed::ONE + modifier).max(Fixed::ZERO);
-    (speed * factor).checked_div(mv.km_per_pixel).unwrap_or(Fixed::ZERO)
+    (speed * factor).checked_div(Fixed::from_int(SPEED_DIVISOR)).unwrap_or(Fixed::ZERO)
 }
 
 /// Moves every division with an order, in id order, by one hour. Hourly.
@@ -453,7 +457,7 @@ impl System for Marching {
                 }
                 continue;
             };
-            let rate = hourly_progress(world, rules, mv, id, next);
+            let rate = hourly_progress(world, mv, id, next);
             if !retreat && hostile_present(world, owner, next) {
                 // An attack: join (or open) the battle there and creep forward, never arriving while defended.
                 let battle = world.battles.entry(next).or_default();
@@ -471,9 +475,10 @@ impl System for Marching {
             if m.progress < edge.cost {
                 continue;
             }
-            // Arrival. Guess: progress beyond the province is not carried over.
+            // Arrival. Oracle O5: progress beyond the edge carries over to the next one (24.17003 on an edge of 24
+            // left 0.17003). Guess: at most one province a hour; what is left at the end of the path is dropped.
             m.path.remove(0);
-            m.progress = Fixed::ZERO;
+            m.progress -= edge.cost;
             if m.path.is_empty() {
                 d.movement = None;
             }
@@ -499,15 +504,27 @@ mod tests {
 
     #[test]
     fn straight_and_diagonal_lines() {
-        let one = |_: i64, _: i64| Fixed::ONE;
-        assert_eq!(trace_cost((0, 0), (10, 0), one), Fixed::from_int(10));
-        assert_eq!(trace_cost((5, 5), (5, -3), one), Fixed::from_int(8));
-        // A diagonal is as long as its two legs.
-        assert_eq!(trace_cost((0, 0), (6, 6), one), Fixed::from_int(12));
-        assert_eq!(trace_cost((3, 3), (3, 3), one), Fixed::ZERO);
-        // Terrain weighs each pixel stepped onto: x >= 5 costs 2.
-        let cost = |x: i64, _: i64| if x >= 5 { Fixed::from_int(2) } else { Fixed::ONE };
-        assert_eq!(trace_cost((0, 0), (10, 0), cost), Fixed::from_int(4 + 12));
+        let three = |_: i64, _: i64| Fixed::from_int(3);
+        // Both ends count: 11 pixels from 0 to 10.
+        assert_eq!(trace_cost((0, 0), (10, 0), three), Fixed::from_int(11));
+        assert_eq!(trace_cost((5, 5), (5, -3), three), Fixed::from_int(9));
+        // A diagonal is as long as its longer leg.
+        assert_eq!(trace_cost((0, 0), (6, 6), three), Fixed::from_int(7));
+        assert_eq!(trace_cost((3, 3), (3, 3), three), Fixed::ONE);
+        // Terrain weighs each pixel: x >= 5 costs 6 (2 after the divisor).
+        let cost = |x: i64, _: i64| if x >= 5 { Fixed::from_int(6) } else { Fixed::from_int(3) };
+        assert_eq!(trace_cost((0, 0), (10, 0), cost), Fixed::from_int(5 + 12));
+    }
+
+    /// Oracle O5: edges whose length the game's saves gave exactly, with each pixel's province terrain
+    /// (forest and hills 1.5): 13 forest pixels 6.5, 10 and 7 hill pixels 5 and 3.5.
+    #[test]
+    fn oracle_o5_edge_lengths() {
+        let cost = |_: i64, _: i64| Fixed::parse("1.5").unwrap_or(Fixed::ONE);
+        assert_eq!(trace_cost((1598, 1552), (1610, 1552), cost), Fixed::parse("6.5").unwrap_or(Fixed::ZERO));
+        assert_eq!(trace_cost((3619, 1692), (3631, 1691), cost), Fixed::parse("6.5").unwrap_or(Fixed::ZERO));
+        assert_eq!(trace_cost((4909, 1239), (4900, 1236), cost), Fixed::from_int(5));
+        assert_eq!(trace_cost((4848, 1183), (4842, 1178), cost), Fixed::parse("3.5").unwrap_or(Fixed::ZERO));
     }
 
     #[test]
@@ -519,8 +536,9 @@ mod tests {
                 Fixed::ONE
             });
             let v = visited.into_inner();
+            assert_eq!(v.first().copied(), Some((0, 0)));
             assert_eq!(v.last().copied(), Some(b));
-            assert_eq!(v.len() as i64, b.0.abs() + b.1.abs());
+            assert_eq!(v.len() as i64, b.0.abs().max(b.1.abs()) + 1);
             let unique: BTreeSet<_> = v.iter().collect();
             assert_eq!(unique.len(), v.len());
         }

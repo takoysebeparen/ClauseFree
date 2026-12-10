@@ -31,8 +31,8 @@ fn p(id: u32) -> ProvinceId {
     ProvinceId(id)
 }
 
-/// The numbers of the base game's defines (read 2026-12-07), except a map scale of 4 km per pixel so that a 4 km/h
-/// division covers one pixel an hour.
+/// The numbers of the base game's defines (read 2026-12-07); a 4 km/h division covers 1 of path cost an hour (oracle
+/// O5), so an edge of cost 20 takes 20 hours.
 fn rules() -> Rules {
     let combat = CombatRules {
         str_dice: 2,
@@ -55,8 +55,6 @@ fn rules() -> Rules {
         experience_step: f("0.25"),
     };
     let movement = MovementRules {
-        km_per_pixel: f("4"),
-        infrastructure_impact: f("-0.05"),
         combat_speed: f("0.33"),
         retreat_bonus: f("0.25"),
         zero_org_modifier: f("-0.8"),
@@ -109,11 +107,11 @@ fn production_rules() -> ProductionRules {
         Producible { cost: f("0.5"), max_factories: None, technologies: vec!["basic".into()] },
     );
     ProductionRules {
-        factory_output: f("3.5"),
-        start_efficiency: f("0.1"),
-        max_efficiency: f("0.5"),
+        factory_output: f("4.5"),
+        start_efficiency: f("10"),
+        max_efficiency: f("50"),
         growth: f("0.001"),
-        unused_loss: f("0.01"),
+        unused_loss: f("1"),
         max_per_line: 150,
         factory_buildings: vec!["arms_factory".into()],
         equipment,
@@ -229,17 +227,18 @@ fn a_move_takes_path_cost_over_speed() {
 }
 
 #[test]
-fn infrastructure_below_maximum_slows_the_entry() {
+fn infrastructure_below_maximum_does_not_slow_the_entry() {
+    // Oracle O5: infantry entering provinces 1 to 3 levels below the maximum kept its full speed.
     let mut rules = rules();
     if let Some(n) = rules.network.nodes.get_mut(&p(2)) {
-        n.infrastructure_gap = 4; // -20%: 0.8 pixels an hour, 25 hours for 20 pixels
+        n.infrastructure_gap = 4;
     }
     let mut sim = Simulation::with_rules(world(1), rules);
     for system in slice_systems() {
         sim.add_system(system);
     }
     order(&mut sim, CommandKind::Move { division: DivisionId(1), target: p(2) });
-    sim.run_hours(24);
+    sim.run_hours(19);
     assert_eq!(location(&sim, 1), Some(p(1)));
     sim.run_hours(1);
     assert_eq!(location(&sim, 1), Some(p(2)));
@@ -468,9 +467,9 @@ fn a_technology_is_researched_in_its_days() {
     let mut sim = simulation(world(1));
     // The order executes in hour 1 of 1 January 1936; research runs at each midnight.
     research_order(&mut sim, 0, Some("basic"));
-    sim.run_hours(110 * 24);
+    sim.run_hours(109 * 24);
     assert_eq!(last_outcome(&sim), Outcome::Applied);
-    // 110 days of 1/110 each, cut to five decimals, fall just short of 1.
+    // 109 points after 109 midnights; a technology of cost 1 needs 110.
     assert!(!research(&sim).known.contains("basic"));
     assert_eq!(research(&sim).slots[0].tech.as_deref(), Some("basic"));
     sim.run_hours(24);
@@ -503,7 +502,7 @@ fn an_idle_slot_saves_days_for_the_next_technology() {
     research_order(&mut sim, 0, Some("basic"));
     sim.run_hours(1);
     assert_eq!(research(&sim).slots[0].saved, Fixed::ZERO);
-    assert_eq!(research(&sim).progress["basic"], f("30") * Fixed::ONE.checked_div(f("110")).unwrap_or(Fixed::ZERO));
+    assert_eq!(research(&sim).progress["basic"], f("30"), "30 saved days are 30 points");
 }
 
 fn stockpile(sim: &Simulation, equipment: &str) -> i64 {
@@ -524,12 +523,12 @@ fn military_factories_produce_on_a_line() {
     sim.run_hours(24);
     assert_eq!(last_outcome(&sim), Outcome::Applied);
     let line = &sim.world().production[&tag("AAA")].lines[0];
-    // Asks for 10, the country has 4: 4 × 3.5 × 10% = 1.4 of cost, two rifles of 0.5 and 0.4 left.
+    // Asks for 10, the country has 4: 4.5 × (4 × 10%) = 1.8 of cost, three rifles of 0.5 and 0.3 left.
     assert_eq!(line.assigned, 4);
-    assert_eq!(stockpile(&sim, "rifle"), 2);
-    assert_eq!(line.progress, f("0.4"));
-    assert_eq!(line.efficiency[0], f("0.1025"));
-    assert_eq!(line.efficiency[9], f("0.1"), "unused slots stay at the base");
+    assert_eq!(stockpile(&sim, "rifle"), 3);
+    assert_eq!(line.progress, f("0.3"));
+    assert_eq!(line.efficiency[0], f("10.25"));
+    assert_eq!(line.efficiency[9], f("10"), "unused slots stay at the base");
 }
 
 #[test]
@@ -578,4 +577,24 @@ fn a_researched_technology_opens_production() {
     order(&mut sim, CommandKind::RemoveProductionLine { country: tag("AAA"), line: 0 });
     sim.run_hours(1);
     assert!(sim.world().production[&tag("AAA")].lines.is_empty());
+}
+
+#[test]
+fn progress_beyond_a_province_carries_over() {
+    // Oracle O5: what is left after an edge counts towards the next one.
+    let mut w = world(1);
+    w.divisions.remove(&DivisionId(2));
+    for id in [3, 4] {
+        w.province_control.insert(p(id), tag("AAA"));
+    }
+    w.templates[0].stats.speed = Some(f("6")); // 1.5 an hour: 20 takes 14 hours, leaving 1
+    let mut sim = simulation(w);
+    order(&mut sim, CommandKind::Move { division: DivisionId(1), target: p(3) });
+    sim.run_hours(14);
+    assert_eq!(location(&sim, 1), Some(p(2)));
+    // 1 + 13 × 1.5 = 20.5: in 3 after 27 hours, not 28.
+    sim.run_hours(12);
+    assert_eq!(location(&sim, 1), Some(p(2)));
+    sim.run_hours(1);
+    assert_eq!(location(&sim, 1), Some(p(3)));
 }

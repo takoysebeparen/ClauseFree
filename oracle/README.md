@@ -47,6 +47,8 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **done 2026-12-01**: tooltips show both on attack and breakthrough, multiplied; the defender's loss follows the attack factor; duration barely moves with terrain, −7% with a river (not explained) |
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O7 | Organisation regained at rest and while marching | **done 2026-12-09**: `recovery × (1 + infrastructure + reliability + moving + low/high)`, from the game's "Hourly Recovery" tooltip and hourly readings; marching only lowers the regain |
+| O5 | Land movement: how far a division gets each hour and how long an edge is | **done 2026-12-10** from hourly plain-text saves: progress `speed / 4` an hour, carried over; edge = sum of `movement_cost / 3` over the 8-connected pixel line (5 of 10 edges exact); no infrastructure penalty seen |
+| O8 | Research and production: points, ahead-of-time days, line output and efficiency | **done 2026-12-10** from the research screen and daily plain-text saves: points `110 × cost`, the wiki's shrinking penalty to the day (we count one day more); powered output 4.5 per factory, efficiency step `0.001 × cap² / current`, carry-over, unused slots −1 a day down to 10 |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
 | M1 | Milestone M6: reference screenshots of the map (terrain and political, three zoom levels); does the map wrap around? | **done 2026-12-02**: 8 shots in `target/m6/original/`; the map wraps; terrain map mode keeps the political colours (see below) |
@@ -509,6 +511,92 @@ Result: every reading follows `recovery × (1 + terms)` with the terms of the to
 Warsaw, 0.525 marching in Kielce, 0.606 resting in Kielce); moving lowers the regain and never removed organisation
 here. See `docs/CANON.md`, "Organisation regain"; tests `crates/sim/src/organisation.rs`,
 `crates/sim/tests/organisation.rs`.
+
+### Plain-text saves: reading the game's state from its own files (O5, O8)
+
+The game writes its whole state to a save. With `save_as_binary=no` in
+`Documents/Paradox Interactive/Hearts of Iron IV/settings.txt` the save is text (`HOI4txt`), and the console command
+`savegame` writes one at any moment (`documentation/console_commands_documentation.md`). Reading it is black-box
+observation: nothing but the file the game wrote. Saves are about 60 MB; they hold the player's user name, so they
+stay on this machine. Readers (awk, one line per item):
+
+- `tools/save_research.awk`: every technology in a research slot with its `research_points`;
+- `tools/save_production.awk`: every military production line (`produced`, `active_factories`, `speed`, `cost`,
+  efficiencies);
+- `tools/save_divisions.awk`: every division's `location`, `previous`, `movement_progress` and organisation.
+
+`tools/m1_window.ps1` drives the game: `console "gamespeed 3"`, `console "gamespeed 0" "savegame"`, `sshot` (a
+scaled screenshot) and `crop` (part of the window at full size). No computer use was needed. Speed 1 runs about 2
+seconds an in-game hour, speed 3 about 5 hours a second.
+
+Run of 2026-12-10 (installed game 1.20.1 `0fd124c5`, all DLC, oracle mod enabled (it only adds OOB files), not
+Ironman, difficulty normal): new 1936 game as Germany, `savegame` at the start; `observe` (the AI plays every
+country); daily saves 4 to 10 January; `tag POL` and the research screen; then saves every 1 or 2 hours from
+13 January 20:00 to 15 January 01:00. Afterwards `save_as_binary` was set back to `yes` and the 29 saves of the run
+were moved to the Recycle Bin. Pitfall: GNU `sed -i` in Git Bash dropped every `\r` of `settings.txt` (CRLF); edit
+that file with PowerShell and check its size.
+
+### O5: land movement (milestone M8)
+
+Question: how long a division takes to cross a province, and what the path cost and speed rules are (`docs/CANON.md`,
+"Land movement" had only the wiki's description).
+
+Method: in the hourly saves, a division's `movement_progress` grows by the same amount each hour while it stays in
+`location`; when `location` changes from A to B between two saves one hour apart, the edge A→B is
+`progress before + hourly gain − progress after` long (what is left carries over). 25 such crossings; 15 were by sea
+(naval transport, 0.54 to 0.60 an hour), 10 on land. `cargo run --release -p sim --example edge_hours` prints our
+cost of an edge (lines `<from> <to>` on standard input).
+
+| edge | terrain | game length | game gain an hour | pixel line (dx, dy) |
+|---|---|---|---|---|
+| 9804 → 11785 (USA) | forest → hills | 6.5 | 1.0 | (12, 0) |
+| 370 → 9293 (SOV) | forest → forest | 6.5 | 1.0 | (12, −1) |
+| 6035 → 6095 (SOV, cavalry) | forest → forest | 6.5 | 1.25 | (1, 12) |
+| 9985 → 10055 (JAP) | hills → hills | 5.0 | 1.0 | (−9, −3) |
+| 12006 → 1183 (JAP) | hills → hills | 3.5 | 1.0 | (−6, −5) |
+| 10125 → 12097 (JAP) | urban → plains | 4.63333 | 1.0 | (11, −5) |
+| 7110 → 4164 (JAP) | urban → hills | 3.2 | 1.0 | (5, −5) |
+| 4780 → 7800 (SOV) | forest → plains | 8.66666 | 1.0 | (19, −1) |
+| 10639 → 12691 (SOV) | plains → forest | 14.16666 | 1.0 | (32, 3) |
+| 12540 → 10661 (SOV) | plains → forest | 11.16666 | 0.75 | (−26, 9) |
+
+The pixel lines are between our province centres, which equalled the game's unit positions (`map/unitstacks.txt`)
+for all 20 provinces. The Soviet infantry is "Strelkovaya Diviziya" (9 infantry, support artillery: 4 km/h).
+
+Result: progress per hour = speed / 4; an edge is the sum over the `max(|dx|, |dy|) + 1` pixels of the line of
+`movement_cost / 3` (forest and hills 1.5, plains 1.0, urban 1.2): the first five rows exactly; the mixed ones fit
+with a whole number of pixels of each terrain (12 of 20, 19 of 33 and 13 of 27 forest pixels), and our tracer with
+each pixel's province terrain is 1 to 3 pixels off on them (`terrain.bmp` per pixel, probably). Infrastructure 1 to 3
+levels below the maximum did not slow anyone. The division at 0.75 has the same template as one at 1.0: cause not
+found. See `docs/CANON.md`, "Land movement"; tests `crates/sim/src/movement.rs` (`oracle_o5_edge_lengths`),
+`crates/sim/tests/slice.rs`.
+
+### O8: research and production (milestone M8)
+
+Question: how research points and the ahead-of-time penalty work, and how military factories produce
+(`docs/CANON.md`, "Research" and "Production" were wiki-only).
+
+Research: in the saves a researched technology of cost 1.5 has `research_points=165`; the slots gain +1 a day
+(Poland), +1.01 (Germany), +1.05 (Albania), +1.08 (England). Poland's research screen on 10 January 1936 15:00
+showed 100, 155 and 210 days left in its slots (10 points done of 110, 165, 220) and, for technologies ahead of time,
+537 (`infantry_weapons2`, cost 1.5, 1938), 888 (`improved_infantry_weapons`, 2, 1939), 1143
+(`improved_infantry_weapons_2`, 2, 1940) and 971 (`support_weapons3`, 1.5, 1940); 535 for the first on 13 January
+20:00. The continuous form of the wiki's penalty, `D = 365/2 × (1 + 2T) × (1 − e^(−2N/365))` with `T` the years
+until 1 January of the start year and `N` the points, gives 537.3, 888.1, 1143.7, 971.7 and 535.4. (The tree's boxes
+show the name of the equipment a technology enables: "wz.38 «Морс»" is `improved_infantry_weapons`. Clicking
+"Research" opened the design-organisation dialog; the swap of a slot was not finished.)
+
+Production: daily saves 4 to 10 January. Poland's line 43 (1 factory at 50%, cost 4): `produced` 1.82532, `speed`
+2.25634, next day 0.08166. England's line 11 (cap 50): 48.10412, 48.15609, 48.20800, 48.25985, 48.31164, 48.36340,
+48.41510 (step × efficiency 2.5 ± 0.0006). Lines at a cap of 53 grow with step × efficiency 2.8096. Unused slots: 50,
+49, 48, ... and Afghanistan's stop at 10. Output per factory at 100% efficiency (`speed / factories / efficiency`):
+Guangxi 4.5000 (stability 50%, no modifiers), Poland 4.51268, most others 1.15 to 5.66. `energy_production_cost`:
+need 0 for all 439 countries. The orders of battle start lines (`history/units/POL_1936.txt`, `instant_effect`,
+`add_equipment_production` with `efficiency = 100`), which the first save shows at the country's cap (50 or 53).
+
+Result: see `docs/CANON.md`, "Research" and "Production"; tests `crates/sim/src/research.rs`
+(`oracle_o8_research_days_ahead_of_time`), `crates/sim/src/production.rs` (`oracle_o8_efficiency_steps`,
+`oracle_o8_output_carries_over`).
 
 ### M1: reference screenshots of the map (milestone M6)
 

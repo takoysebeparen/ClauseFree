@@ -1,24 +1,27 @@
 //! Research: technologies researched in a country's slots, day by day (milestone M8).
 //!
-//! **Wiki-only** until an oracle reads the game's research tooltips (`docs/CANON.md`, "Research"). Sources: the
+//! **Measured by oracle O8** (the research screen and plain-text saves, `oracle/README.md`; `docs/CANON.md`,
+//! "Research"): progress is kept in research points, the game's own unit (days at normal speed), and the
+//! ahead-of-time days the screen showed for four technologies come out one day longer in our daily count. Sources: the
 //! defines (`NTechnology`: `BASE_TECH_COST = 110` "Base cost for a tech. multiplied with tech cost and ahead of time
 //! penalties", `BASE_YEAR_AHEAD_PENALTY_FACTOR = 2`, `BASE_RESEARCH_POINTS_SAVED = 30` "Base amount of research points
 //! a country can save per slot", `MIN_RESEARCH_SPEED = 0.1`; `NCountry.BASE_RESEARCH_SLOTS = 2`, read by
 //! [`crate::World::from_database`]), the technology
 //! files and the community wiki ("Research", "Technology modding", read 2026-12-09):
 //!
-//! - a technology takes `BASE_TECH_COST × research_cost` days at normal speed; research speed bonuses add up and
-//!   divide that time (110 days at +15% take 110 / 1.15); speed never falls below `MIN_RESEARCH_SPEED`;
-//! - before the technology's `start_year` each year ahead adds `BASE_YEAR_AHEAD_PENALTY_FACTOR` (200%) to its cost,
-//!   recomputed every day, so the penalty shrinks while the research runs (the wiki's script: each day progress grows
-//!   by `1 / (days / (1 + bonus)) / (1 + penalty)`);
+//! - a technology needs `BASE_TECH_COST × research_cost` research points (O8: the saves write 165 for a researched
+//!   technology of cost 1.5); a slot adds `1 + bonus` points a day (O8: +1 a day without a bonus, +1.05 at +5%),
+//!   never less than `MIN_RESEARCH_SPEED`;
+//! - before 1 January of the technology's `start_year` each year ahead adds `BASE_YEAR_AHEAD_PENALTY_FACTOR` (200%),
+//!   recomputed every day, and the day's points are divided by `1 + penalty`, so the penalty shrinks while the
+//!   research runs (the wiki's script; O8: the screen's days match the continuous form of it to the day);
 //! - a slot without a technology saves up to `BASE_RESEARCH_POINTS_SAVED` days, used as research days once a
 //!   technology is chosen;
 //! - a technology needs at least one of the technologies whose `path` leads to it (if any does), every one of its
 //!   `dependencies`, and none of its `XOR` technologies.
 //!
-//! **Guesses** (`docs/CANON.md`): the date a technology becomes current is 1 January of its `start_year`; an idle slot
-//! saves one day a day; saved days count at the day's rate when a technology is chosen; progress beyond completion is
+//! **Guesses** (`docs/CANON.md`): an idle slot saves one day a day; saved days count at the day's rate when a
+//! technology is chosen; whether the game finishes on the day our count does or one day earlier; progress beyond completion is
 //! lost; progress on a technology taken out of its slot is kept for later. **Knowingly simplified** until the script
 //! layer exists: no research bonus (ideas, technologies, difficulty, laws, design teams, licences, sharing), technologies
 //! with an `allow` trigger or marked `is_special_project_tech` cannot be chosen, nothing happens when a technology
@@ -107,20 +110,24 @@ impl ResearchRules {
         })
     }
 
-    /// Share of the technology researched in one day at `now` with the research `bonus` (+0.15 for +15%).
-    pub fn daily_progress(&self, tech: &TechInfo, bonus: Fixed, now: GameTime) -> Fixed {
+    /// Research points a technology needs: `BASE_TECH_COST × research_cost`, its days at normal speed (the game's
+    /// saves write these points: 165 for a researched technology of cost 1.5, oracle O8).
+    pub fn points_needed(&self, tech: &TechInfo) -> Fixed {
+        self.base_days * tech.cost
+    }
+
+    /// Research points a slot adds to `tech` in one day at `now` with the research `bonus` (+0.15 for +15%): the
+    /// speed divided by the ahead-of-time penalty of that day. (The saves show +1 a day without a bonus, +1.05 with
+    /// +5%, oracle O8.)
+    pub fn daily_points(&self, tech: &TechInfo, bonus: Fixed, now: GameTime) -> Fixed {
         let speed = (Fixed::ONE + bonus).max(self.min_speed);
-        let days = self.base_days * tech.cost;
-        if days <= Fixed::ZERO {
-            return Fixed::ONE;
-        }
         let ahead = tech
             .start_year
             .map(|year| GameTime(year.saturating_mul(HOURS_PER_YEAR)).0.saturating_sub(now.0).max(0))
             .and_then(|hours| Fixed::from_int(hours).checked_div(Fixed::from_int(HOURS_PER_YEAR)))
             .unwrap_or(Fixed::ZERO);
         let penalty = self.year_ahead_penalty * ahead;
-        speed.checked_div(days * (Fixed::ONE + penalty)).unwrap_or(Fixed::ZERO)
+        speed.checked_div(Fixed::ONE + penalty).unwrap_or(Fixed::ZERO)
     }
 }
 
@@ -137,7 +144,8 @@ pub struct Slot {
 pub struct CountryResearch {
     pub known: BTreeSet<String>,
     pub slots: Vec<Slot>,
-    /// Share researched (0..1) of technologies started and not finished, in a slot or not.
+    /// Research points of technologies started and not finished, in a slot or not
+    /// ([`ResearchRules::points_needed`] finishes one).
     pub progress: BTreeMap<String, Fixed>,
 }
 
@@ -203,16 +211,17 @@ impl CountryResearch {
         let Some(name) = tech else { return };
         let Some(info) = rules.techs.get(name) else { return };
         let saved = std::mem::replace(&mut s.saved, Fixed::ZERO);
-        let gained = saved * rules.daily_progress(info, Fixed::ZERO, now);
+        let gained = saved * rules.daily_points(info, Fixed::ZERO, now);
         *self.progress.entry(name.to_string()).or_insert(Fixed::ZERO) += gained;
-        self.finish(slot);
+        self.finish(rules, slot);
     }
 
-    /// Completes the technology of `slot` if its progress reached 1.
-    fn finish(&mut self, slot: usize) {
+    /// Completes the technology of `slot` if its points reached what it needs.
+    fn finish(&mut self, rules: &ResearchRules, slot: usize) {
         let Some(s) = self.slots.get_mut(slot) else { return };
         let Some(name) = s.tech.clone() else { return };
-        if self.progress.get(&name).is_some_and(|p| *p >= Fixed::ONE) {
+        let needed = rules.techs.get(&name).map_or(Fixed::ZERO, |info| rules.points_needed(info));
+        if self.progress.get(&name).is_some_and(|p| *p >= needed) {
             self.progress.remove(&name);
             self.known.insert(name);
             s.tech = None;
@@ -225,9 +234,9 @@ impl CountryResearch {
             let Some(s) = self.slots.get_mut(i) else { continue };
             match s.tech.as_ref().and_then(|t| rules.techs.get(t).map(|info| (t.clone(), info))) {
                 Some((name, info)) => {
-                    let gained = rules.daily_progress(info, Fixed::ZERO, now);
+                    let gained = rules.daily_points(info, Fixed::ZERO, now);
                     *self.progress.entry(name).or_insert(Fixed::ZERO) += gained;
-                    self.finish(i);
+                    self.finish(rules, i);
                 }
                 None => {
                     s.tech = None;
@@ -343,17 +352,17 @@ mod tests {
     fn days_follow_cost_bonus_and_the_year_ahead() {
         let r = rules();
         let now = jan_1(1936);
-        // 110 days a day each: 1/110; a cost of 1.5 takes 165 days; +15% speed: 110 / 1.15.
-        assert_eq!(r.daily_progress(&r.techs["a"], Fixed::ZERO, now), Fixed::ONE.checked_div(f("110")).unwrap());
-        assert_eq!(r.daily_progress(&r.techs["b"], Fixed::ZERO, now), Fixed::ONE.checked_div(f("165")).unwrap());
-        assert_eq!(r.daily_progress(&r.techs["a"], f("0.15"), now), f("1.15").checked_div(f("110")).unwrap());
-        // One year early: +200%, a third of the speed.
-        assert_eq!(r.daily_progress(&r.techs["c"], Fixed::ZERO, now), Fixed::ONE.checked_div(f("330")).unwrap());
+        // Points needed: 110 for a cost of 1, 165 for 1.5; one point a day at normal speed, 1.15 at +15%.
+        assert_eq!((r.points_needed(&r.techs["a"]), r.points_needed(&r.techs["b"])), (f("110"), f("165")));
+        assert_eq!(r.daily_points(&r.techs["a"], Fixed::ZERO, now), Fixed::ONE);
+        assert_eq!(r.daily_points(&r.techs["a"], f("0.15"), now), f("1.15"));
+        // One year early: +200%, a third of a point.
+        assert_eq!(r.daily_points(&r.techs["c"], Fixed::ZERO, now), Fixed::ONE.checked_div(f("3")).unwrap());
         // Half a year early: +100%.
         let half = GameTime(now.0 + HOURS_PER_YEAR / 2);
-        assert_eq!(r.daily_progress(&r.techs["c"], Fixed::ZERO, half), Fixed::ONE.checked_div(f("220")).unwrap());
+        assert_eq!(r.daily_points(&r.techs["c"], Fixed::ZERO, half), f("0.5"));
         // The speed floor.
-        assert_eq!(r.daily_progress(&r.techs["a"], f("-5"), now), f("0.1").checked_div(f("110")).unwrap());
+        assert_eq!(r.daily_points(&r.techs["a"], f("-5"), now), f("0.1"));
     }
 
     #[test]
@@ -381,14 +390,13 @@ mod tests {
         let mut c = CountryResearch { slots: vec![Slot::default()], ..Default::default() };
         let start = jan_1(1936);
         c.assign(&r, 0, Some("a"), start);
-        for day in 1..=110 {
-            assert!(!c.known.contains("a"), "done early, day {day}");
+        for day in 1..=109 {
             c.day(&r, GameTime(start.0 + day * 24));
+            assert!(!c.known.contains("a"), "done early, day {day}");
         }
-        // 110 × (1/110 cut to five decimals) = 0.99990: one more day.
-        assert!(!c.known.contains("a"));
-        c.day(&r, GameTime(start.0 + 111 * 24));
-        assert!(c.known.contains("a"));
+        assert_eq!(c.progress["a"], f("109"));
+        c.day(&r, GameTime(start.0 + 110 * 24));
+        assert!(c.known.contains("a"), "110 points after 110 days");
         assert_eq!(c.slots[0].tech, None);
         assert!(c.progress.is_empty());
     }
@@ -404,7 +412,7 @@ mod tests {
         assert_eq!(c.slots[0].saved, f("30"));
         c.assign(&r, 0, Some("a"), start);
         assert_eq!(c.slots[0].saved, Fixed::ZERO);
-        assert_eq!(c.progress["a"], f("30") * Fixed::ONE.checked_div(f("110")).unwrap());
+        assert_eq!(c.progress["a"], f("30"), "30 saved days are 30 points at normal speed");
     }
 
     #[test]
@@ -418,9 +426,51 @@ mod tests {
         }
         c.assign(&r, 0, None, start);
         let kept = c.progress["a"];
-        assert_eq!(kept, f("10") * Fixed::ONE.checked_div(f("110")).unwrap());
+        assert_eq!(kept, f("10"));
         c.day(&r, GameTime(start.0 + 11 * 24));
         assert_eq!(c.progress["a"], kept);
         assert_eq!(c.slots[0].saved, Fixed::ONE);
+    }
+
+    /// Days until done when a technology is put in a slot at `now`, counting the daily research at each midnight.
+    fn days_to_finish(r: &ResearchRules, tech: &str, now: GameTime) -> i64 {
+        let mut c = CountryResearch { slots: vec![Slot::default()], ..Default::default() };
+        c.assign(r, 0, Some(tech), now);
+        let mut midnight = GameTime((now.0 / 24 + 1) * 24);
+        for day in 1..=5000 {
+            c.day(r, midnight);
+            if c.known.contains(tech) {
+                return day;
+            }
+            midnight = midnight.plus_hours(24);
+        }
+        panic!("{tech} never finished");
+    }
+
+    /// Oracle O8: the research screen of Poland (no research bonus) on 10 January 1936 at 15:00 showed 537 days
+    /// for `infantry_weapons2` (cost 1.5, 1938), 888 for `improved_infantry_weapons` (2, 1939), 1143 for
+    /// `improved_infantry_weapons_2` (2, 1940) and 971 for `support_weapons3` (1.5, 1940); and 535 days for the first
+    /// on 13 January at 20:00. The wiki's shrinking penalty gives 537.3, 888.1, 1143.7, 971.7 and 535.4 days.
+    #[test]
+    fn oracle_o8_research_days_ahead_of_time() {
+        let mut r = rules();
+        r.techs.insert("iw2".into(), tech("1.5", Some(1938), &[]));
+        r.techs.insert("iiw".into(), tech("2", Some(1939), &[]));
+        r.techs.insert("iiw2".into(), tech("2", Some(1940), &[]));
+        r.techs.insert("sw3".into(), tech("1.5", Some(1940), &[]));
+        let jan_10 = GameTime(jan_1(1936).0 + 9 * 24 + 15);
+        let jan_13 = GameTime(jan_1(1936).0 + 12 * 24 + 20);
+        for (name, at, shown) in [
+            ("iw2", jan_10, 537),
+            ("iiw", jan_10, 888),
+            ("iiw2", jan_10, 1143),
+            ("sw3", jan_10, 971),
+            ("iw2", jan_13, 535),
+        ] {
+            let days = days_to_finish(&r, name, at);
+            // One more than the screen, which seems to show the whole part of the continuous 537.3; whether the
+            // game finishes on that day or the next is not measured yet.
+            assert_eq!(days, shown + 1, "{name}: {days} days, the game showed {shown}");
+        }
     }
 }

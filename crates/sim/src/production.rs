@@ -1,7 +1,8 @@
 //! Production: military factories make land and air equipment on production lines, day by day (milestone M8).
 //!
-//! **Wiki-only** until an oracle reads the game's production screen (`docs/CANON.md`, "Production"). Sources: the
-//! defines (`NProduction`: `BASE_FACTORY_SPEED_MIL = 3.5` "how much hoi3 style IC each factory gives",
+//! **Core measured by oracle O8** (plain-text saves of the game, `oracle/README.md`; `docs/CANON.md`, "Production"):
+//! the daily output, its carry-over, the efficiency growth and the decay of unused slots below. Sources: the
+//! defines (`NProduction`: `POWERED_FACTORY_SPEED_MIL = 4.5` "Powered factory speed multiplier",
 //! `BASE_FACTORY_START_EFFICIENCY_FACTOR = 10` and `BASE_FACTORY_MAX_EFFICIENCY_FACTOR = 50` "expressed in %",
 //! `BASE_FACTORY_EFFICIENCY_GAIN = 1`, `BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR = 0.1`,
 //! `EFFICIENCY_LOSS_PER_UNUSED_DAY = 1` "Daily loss of efficiency for unused factory slots (efficiency is tracked per
@@ -10,22 +11,24 @@
 //! (`common/units/equipment/_documentation.md`: the land, naval and air `type`s, `max_military_factories`), and the
 //! community wiki ("Production", read 2026-12-10):
 //!
-//! - a military factory produces `BASE_FACTORY_SPEED_MIL` of production cost a day, multiplied by its production
-//!   efficiency (and by factory output modifiers, none yet);
-//! - efficiency starts at `BASE_FACTORY_START_EFFICIENCY_FACTOR` and grows each day by
-//!   `0.001 × cap² / current` up to the cap `BASE_FACTORY_MAX_EFFICIENCY_FACTOR`; it is tracked per factory, and a
-//!   factory added to a line starts at the base;
+//! - a military factory produces `POWERED_FACTORY_SPEED_MIL` of production cost a day (no country lacked energy in
+//!   January 1936, and a country without modifiers made exactly 4.5 a day per factory at 100% efficiency),
+//!   multiplied by its production efficiency (and by factory output modifiers, none yet); the day's output uses the
+//!   efficiency before that day's growth, and cost left over carries to the next unit (O8);
+//! - efficiency grows each day by `0.001 × cap² / current` up to the cap `BASE_FACTORY_MAX_EFFICIENCY_FACTOR` (wiki;
+//!   O8 to five decimals); it is tracked per factory slot; an unused slot loses `EFFICIENCY_LOSS_PER_UNUSED_DAY`
+//!   percentage points a day down to `BASE_FACTORY_START_EFFICIENCY_FACTOR` (O8);
 //! - lines take factories in their order; a line holds at most `MAX_MIL_FACTORIES_PER_LINE` (or the equipment's
 //!   `max_military_factories`).
 //!
 //! **Guesses** (`docs/CANON.md`): the wiki's `0.001` is `BASE_FACTORY_EFFICIENCY_GAIN ×
-//! BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100`; a day's output uses the efficiency before that day's growth;
-//! `EFFICIENCY_LOSS_PER_UNUSED_DAY` is in percentage points and an unused slot does not fall below the base; a
-//! country uses the military factories of the states it owns and controls; leftover production cost carries over
-//! to the next unit.
+//! BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100`; a factory added to a line starts at the base (wiki); a country uses
+//! the military factories of the states it owns and controls.
 //!
-//! **Knowingly simplified:** every factory runs at the unpowered speed (the energy rules that make a factory
-//! "powered", `POWERED_FACTORY_SPEED_MIL = 4.5`, are not documented); no factory output or efficiency modifiers, no
+//! **Knowingly simplified:** energy shortage (`BASE_FACTORY_SPEED_MIL = 3.5` for unpowered factories; how energy is
+//! counted is not documented); no factory output, efficiency cap or growth modifiers (O8 shows them: stability,
+//! laws, ideas, design organizations); the starting lines of the orders of battle (`instant_effect`,
+//! `add_equipment_production`) are not loaded; no
 //! strategic resources, consumer goods, licences, conversion or line changes; equipment that needs a design
 //! (`module_slots`), naval equipment (dockyards), equipment with a `can_be_produced` trigger and equipment no known
 //! technology enables cannot be produced; produced equipment goes to the stockpile and does not reach divisions yet.
@@ -83,15 +86,17 @@ pub struct Producible {
 /// The production constants, the military factory buildings and what can be produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductionRules {
-    /// `BASE_FACTORY_SPEED_MIL`.
+    /// `POWERED_FACTORY_SPEED_MIL`: production cost a factory makes a day at 100% efficiency.
     pub factory_output: Fixed,
-    /// `BASE_FACTORY_START_EFFICIENCY_FACTOR`, as a share.
+    /// `BASE_FACTORY_START_EFFICIENCY_FACTOR`, in percent (efficiencies are kept in percent, as the game's saves
+    /// write them to five decimals).
     pub start_efficiency: Fixed,
-    /// `BASE_FACTORY_MAX_EFFICIENCY_FACTOR`, as a share.
+    /// `BASE_FACTORY_MAX_EFFICIENCY_FACTOR`, in percent.
     pub max_efficiency: Fixed,
-    /// `BASE_FACTORY_EFFICIENCY_GAIN × BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100` (the guess above).
+    /// `BASE_FACTORY_EFFICIENCY_GAIN × BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100` (the guess above): the `0.001`
+    /// of the growth formula, which gives the same result in percent and in shares.
     pub growth: Fixed,
-    /// `EFFICIENCY_LOSS_PER_UNUSED_DAY`, as a share.
+    /// `EFFICIENCY_LOSS_PER_UNUSED_DAY`, in percentage points.
     pub unused_loss: Fixed,
     /// `MAX_MIL_FACTORIES_PER_LINE`.
     pub max_per_line: i64,
@@ -103,7 +108,6 @@ pub struct ProductionRules {
 impl ProductionRules {
     pub fn from_database(db: &Database) -> Result<ProductionRules, MissingDefine> {
         let number = |path: &str| db.defines.number(path).ok_or_else(|| MissingDefine(path.to_string()));
-        let percent = |path: &str| number(path).map(|v| v.checked_div(Fixed::from_int(100)).unwrap_or(Fixed::ZERO));
         let gain = number("NDefines.NProduction.BASE_FACTORY_EFFICIENCY_GAIN")?;
         let balance = number("NDefines.NProduction.BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR")?;
         let factory_buildings = factory_buildings(db);
@@ -136,11 +140,11 @@ impl ProductionRules {
             equipment.insert(name.to_string(), Producible { cost, max_factories, technologies });
         }
         Ok(ProductionRules {
-            factory_output: number("NDefines.NProduction.BASE_FACTORY_SPEED_MIL")?,
-            start_efficiency: percent("NDefines.NProduction.BASE_FACTORY_START_EFFICIENCY_FACTOR")?,
-            max_efficiency: percent("NDefines.NProduction.BASE_FACTORY_MAX_EFFICIENCY_FACTOR")?,
+            factory_output: number("NDefines.NProduction.POWERED_FACTORY_SPEED_MIL")?,
+            start_efficiency: number("NDefines.NProduction.BASE_FACTORY_START_EFFICIENCY_FACTOR")?,
+            max_efficiency: number("NDefines.NProduction.BASE_FACTORY_MAX_EFFICIENCY_FACTOR")?,
             growth: (gain * balance).checked_div(Fixed::from_int(100)).unwrap_or(Fixed::ZERO),
-            unused_loss: percent("NDefines.NProduction.EFFICIENCY_LOSS_PER_UNUSED_DAY")?,
+            unused_loss: number("NDefines.NProduction.EFFICIENCY_LOSS_PER_UNUSED_DAY")?,
             max_per_line: number("NDefines.NProduction.MAX_MIL_FACTORIES_PER_LINE")?.trunc(),
             factory_buildings,
             equipment,
@@ -245,15 +249,18 @@ impl CountryProduction {
             left -= assigned;
             line.assigned = assigned;
             let used = usize::try_from(assigned).unwrap_or(0);
-            let mut output = Fixed::ZERO;
+            // The game's `speed` of a line: output a day at 100% times the sum of the used factories' efficiencies.
+            let mut used_efficiency = Fixed::ZERO;
             for (i, eff) in line.efficiency.iter_mut().enumerate() {
                 if i < used {
-                    output += rules.factory_output * *eff;
+                    used_efficiency += *eff;
                     *eff = rules.grown(*eff);
                 } else {
                     *eff = (*eff - rules.unused_loss).max(rules.start_efficiency);
                 }
             }
+            let output =
+                (rules.factory_output * used_efficiency).checked_div(Fixed::from_int(100)).unwrap_or(Fixed::ZERO);
             line.progress += output;
             let Some(cost) = rules.equipment.get(&line.equipment).map(|p| p.cost).filter(|c| *c > Fixed::ZERO) else {
                 continue;
@@ -373,11 +380,11 @@ mod tests {
             Producible { cost: f("10"), max_factories: Some(5), technologies: vec!["guns".into()] },
         );
         ProductionRules {
-            factory_output: f("3.5"),
-            start_efficiency: f("0.1"),
-            max_efficiency: f("0.5"),
+            factory_output: f("4.5"),
+            start_efficiency: f("10"),
+            max_efficiency: f("50"),
             growth: f("0.001"),
-            unused_loss: f("0.01"),
+            unused_loss: f("1"),
             max_per_line: 150,
             factory_buildings: vec!["arms".into()],
             equipment,
@@ -387,11 +394,43 @@ mod tests {
     #[test]
     fn efficiency_grows_by_the_wiki_formula() {
         let r = rules();
-        // 0.001 × 0.5² / 0.1 = 0.0025 a day at the start.
-        assert_eq!(r.grown(f("0.1")), f("0.1025"));
-        // Near the cap the step is about 0.0005 and the cap holds.
-        assert_eq!(r.grown(f("0.4999")), f("0.5"));
-        assert_eq!(r.grown(f("0.5")), f("0.5"));
+        // 0.001 × 50² / 10 = 0.25 points a day at the start.
+        assert_eq!(r.grown(f("10")), f("10.25"));
+        // Near the cap the step is about 0.05 and the cap holds.
+        assert_eq!(r.grown(f("49.99")), f("50"));
+        assert_eq!(r.grown(f("50")), f("50"));
+    }
+
+    /// Oracle O8: the efficiencies the game's saves wrote on consecutive days for lines with a cap of 50 (Poland's
+    /// line 44, England's line 11). The step is cut to five decimals; the game is within 0.00001 of it.
+    #[test]
+    fn oracle_o8_efficiency_steps() {
+        let r = rules();
+        assert_eq!(r.grown(f("45.10794")), f("45.16336"));
+        assert_eq!(r.grown(f("48.10412")), f("48.15609"));
+        assert_eq!(r.grown(f("48.15609")), f("48.20800"));
+        assert_eq!(r.grown(f("48.208")), f("48.25985"));
+        let near = r.grown(f("48.25985"));
+        assert!((near - f("48.31164")).abs() <= f("0.00001"), "{near}");
+    }
+
+    /// Oracle O8: Poland's line 43 (1 factory at 50%, cost 4) had 1.82532 done and a daily output of 2.25634; the
+    /// next day it had 0.08166 done, one unit made. (Poland makes 4.51268 a day per factory: its modifiers.)
+    #[test]
+    fn oracle_o8_output_carries_over() {
+        let mut r = rules();
+        r.factory_output = f("4.51268");
+        r.equipment.insert(
+            "support".into(),
+            Producible { cost: f("4"), max_factories: None, technologies: vec!["rifles".into()] },
+        );
+        let mut line = Line::new(&r, "support", 1);
+        line.efficiency = vec![f("50")];
+        line.progress = f("1.82532");
+        let mut c = CountryProduction { lines: vec![line], ..Default::default() };
+        c.day(&r, 1);
+        assert_eq!(c.lines[0].progress, f("0.08166"));
+        assert_eq!(c.stockpile["support"], 1);
     }
 
     #[test]
@@ -399,14 +438,14 @@ mod tests {
         let r = rules();
         let mut c = CountryProduction { lines: vec![Line::new(&r, "rifle", 2)], ..Default::default() };
         c.day(&r, 10);
-        // 2 × 3.5 × 0.1 = 0.7 of cost: one rifle (0.5), 0.2 left.
+        // 4.5 × (10% + 10%) = 0.9 of cost: one rifle (0.5), 0.4 left.
         assert_eq!(c.stockpile["rifle"], 1);
-        assert_eq!(c.lines[0].progress, f("0.2"));
-        assert_eq!(c.lines[0].efficiency, vec![f("0.1025"), f("0.1025")]);
+        assert_eq!(c.lines[0].progress, f("0.4"));
+        assert_eq!(c.lines[0].efficiency, vec![f("10.25"), f("10.25")]);
         c.day(&r, 10);
-        // 0.2 + 2 × 3.5 × 0.1025 = 0.9175: one more, 0.4175 left.
-        assert_eq!(c.stockpile["rifle"], 2);
-        assert_eq!(c.lines[0].progress, f("0.4175"));
+        // 0.4 + 4.5 × 20.5% = 1.3225: two more, 0.3225 left.
+        assert_eq!(c.stockpile["rifle"], 3);
+        assert_eq!(c.lines[0].progress, f("0.3225"));
     }
 
     #[test]
@@ -415,14 +454,14 @@ mod tests {
         let mut c =
             CountryProduction { lines: vec![Line::new(&r, "rifle", 3), Line::new(&r, "gun", 9)], ..Default::default() };
         assert_eq!(c.lines[1].factories, 5, "the equipment's max_military_factories");
-        c.lines[1].efficiency = vec![f("0.3"); 5];
+        c.lines[1].efficiency = vec![f("30"); 5];
         c.day(&r, 5);
         assert_eq!((c.lines[0].assigned, c.lines[1].assigned), (3, 2));
-        assert!(c.lines[1].efficiency[0] > f("0.3"));
-        assert_eq!(c.lines[1].efficiency[2], f("0.29"), "unused: one point less");
-        c.lines[1].efficiency[4] = f("0.105");
+        assert!(c.lines[1].efficiency[0] > f("30"));
+        assert_eq!(c.lines[1].efficiency[2], f("29"), "unused: one point less");
+        c.lines[1].efficiency[4] = f("10.5");
         c.day(&r, 0);
-        assert_eq!(c.lines[1].efficiency[4], f("0.1"), "not below the base");
+        assert_eq!(c.lines[1].efficiency[4], f("10"), "not below the base");
     }
 
     #[test]
