@@ -15,10 +15,31 @@ fn slice_on_the_real_game() {
     let (world, issues) =
         World::from_database_reported(&db, &Setup { seed: 1, start: None }).unwrap_or_else(|e| panic!("{e}"));
     let map = map::load_province_map(&vfs, &db.provinces).unwrap_or_else(|e| panic!("{e}"));
-    let (rules, report) = Rules::from_game(&db, &map);
+    let terrain = map::load_indexed_layer(&vfs, map::MapLayer::Terrain).ok();
+    let (rules, report) = Rules::from_game(&db, &map, terrain.as_ref());
     assert_eq!(report.combat, None);
     assert_eq!(report.movement, None);
     assert!(rules.combat.is_some() && rules.movement.is_some());
+    assert!(report.network.terrain_bitmap, "path costs read terrain.bmp");
+
+    // Oracle O5: edge lengths the game's saves gave; 7 of the 10 measured edges come out exact (the other three,
+    // 10125-12097 4.63333, 7110-4164 3.2 and 4780-7800 8.66666, are not explained yet).
+    let fx = |s: &str| common::Fixed::parse(s).unwrap_or_else(|e| panic!("{s}: {e:?}"));
+    for (a, b, game) in [
+        (9804, 11785, "6.5"),
+        (370, 9293, "6.5"),
+        (6035, 6095, "6.5"),
+        (9985, 10055, "5"),
+        (12006, 1183, "3.5"),
+        (10639, 12691, "14.16666"),
+        (12540, 10661, "11.16666"),
+    ] {
+        let edge = rules
+            .network
+            .edge(data::provinces::ProvinceId(a), data::provinces::ProvinceId(b))
+            .unwrap_or_else(|| panic!("{a}-{b} not neighbours"));
+        assert_eq!(edge.cost, fx(game), "{a}-{b}");
+    }
     println!(
         "{} divisions, {} templates, {} left out, {} land provinces in the graph; {:?}",
         world.divisions.len(),

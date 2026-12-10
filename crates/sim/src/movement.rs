@@ -8,9 +8,9 @@
 //! they crossed were, and gave:
 //!
 //! - the length of an edge is the sum over the 8-connected pixel line between the two centres, both ends included,
-//!   of each pixel's `movement_cost / 3` ([`trace_cost`]); with the terrain of the province each pixel belongs to, 5
-//!   of 10 measured edges match to the last digit and the others are 1 to 3 pixels of other terrain off (the game
-//!   may read the terrain of each pixel from `terrain.bmp`; unmeasured);
+//!   of each pixel's `movement_cost / 3` ([`trace_cost`]); with each pixel's terrain read from `terrain.bmp` 7 of 10
+//!   measured edges match to the last digit (5 with the terrain of the province the pixel belongs to); the other
+//!   three are off by 1 to 3 pixels of other terrain for a reason not found (rivers? the game's rasterisation?);
 //! - a division covers `speed / 4` of that length per hour (speed in km/h): 4 km/h infantry 1.0, 5 km/h cavalry 1.25;
 //!   `MAP_SCALE_PIXEL_TO_KM` plays no part we could see;
 //! - entering provinces 1 to 3 infrastructure levels below the maximum did not slow infantry, so
@@ -50,7 +50,7 @@ use data::Tag;
 use data::adjacencies::AdjacencyKind;
 use data::defines::Defines;
 use data::provinces::{ProvinceId, ProvinceKind};
-use map::ProvinceMap;
+use map::{IndexedLayer, ProvinceMap};
 
 use crate::army::DivisionId;
 use crate::hash::{StateHash, StateHasher};
@@ -123,11 +123,16 @@ pub struct NetworkReport {
     pub rule_crossings_skipped: usize,
     /// Provinces whose terrain has no `movement_cost` (counted as 1).
     pub terrain_without_cost: usize,
+    /// Whether the path costs read each pixel's terrain from `terrain.bmp` (else the province's terrain).
+    pub terrain_bitmap: bool,
 }
 
 impl Network {
-    /// The graph of the land provinces from the province bitmap and the definitions.
-    pub fn build(db: &Database, map: &ProvinceMap) -> (Network, NetworkReport) {
+    /// The graph of the land provinces from the province bitmap and the definitions. With `terrain` (`terrain.bmp`,
+    /// the size of the province map) a path pixel costs the `movement_cost` of its own terrain (palette index →
+    /// graphical terrain → category, oracle O5: 7 of 10 measured edges exact against 5 with the province's terrain);
+    /// a pixel whose index or category is unknown, or no bitmap, falls back to the province's terrain.
+    pub fn build(db: &Database, map: &ProvinceMap, terrain: Option<&IndexedLayer>) -> (Network, NetworkReport) {
         let mut report = NetworkReport::default();
 
         let impassable_state_provinces: BTreeSet<ProvinceId> =
@@ -239,11 +244,26 @@ impl Network {
             }
         }
 
+        // Movement cost by `terrain.bmp` palette index, `None` where the index has no category with a cost.
+        let terrain = terrain.filter(|t| t.indices.width() == ids.width() && t.indices.height() == ids.height());
+        report.terrain_bitmap = terrain.is_some();
+        let index_cost: Vec<Option<Fixed>> = (0..=255u8)
+            .map(|i| {
+                db.terrain
+                    .graphical_for_index(i)
+                    .and_then(|g| db.terrain.get(&g.category))
+                    .and_then(|c| c.movement_cost)
+            })
+            .collect();
         let pixel_cost = |x: i64, y: i64| -> Fixed {
             if x < 0 || y < 0 {
                 return Fixed::ONE;
             }
-            ids.get(x as u32, y as u32).and_then(|id| cost.get(*id as usize)).copied().unwrap_or(Fixed::ONE)
+            let (x, y) = (x as u32, y as u32);
+            let own = terrain
+                .and_then(|t| t.indices.get(x, y))
+                .and_then(|i| index_cost.get(usize::from(*i)).copied().flatten());
+            own.or_else(|| ids.get(x, y).and_then(|id| cost.get(*id as usize)).copied()).unwrap_or(Fixed::ONE)
         };
         for (a, b) in pairs {
             let (Some(na), Some(nb)) = (network.nodes.get(&a), network.nodes.get(&b)) else { continue };
@@ -334,8 +354,8 @@ pub const SPEED_DIVISOR: i64 = 4;
 /// Cost of the 8-connected pixel line from `a` to `b`, both ends included: `n = max(|dx|, |dy|)` and pixel `i` of
 /// `0..=n` at `a + (2·d·i + n·sign(d)) / (2n)` on each axis (division rounding toward zero; how the game rounds is
 /// unmeasured), every pixel adding
-/// `pixel_cost` of it divided by [`PIXEL_COST_DIVISOR`]. Oracle O5: 5 of 10 edges measured to the last digit, the
-/// others within 1 to 3 pixels of other terrain.
+/// `pixel_cost` of it divided by [`PIXEL_COST_DIVISOR`]. Oracle O5: with `terrain.bmp` terrain 7 of 10 edges measured
+/// to the last digit, the others within 1 to 3 pixels of other terrain.
 pub fn trace_cost(a: (i64, i64), b: (i64, i64), pixel_cost: impl Fn(i64, i64) -> Fixed) -> Fixed {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let n = dx.abs().max(dy.abs());

@@ -47,7 +47,7 @@ The mod only **adds** files (orders of battle under `history/units/`); it change
 | O4 | Terrain and river penalties on the attacker: attack only, or also breakthrough? | **done 2026-12-01**: tooltips show both on attack and breakthrough, multiplied; the defender's loss follows the attack factor; duration barely moves with terrain, −7% with a river (not explained) |
 | O4b | Desert control (new pair) and plains again on `0fd124c5` | **done 2026-12-01**: both 662 h, defender 20.81 / 20.78, same as O2 |
 | O7 | Organisation regained at rest and while marching | **done 2026-12-09**: `recovery × (1 + infrastructure + reliability + moving + low/high)`, from the game's "Hourly Recovery" tooltip and hourly readings; marching only lowers the regain |
-| O5 | Land movement: how far a division gets each hour and how long an edge is | **done 2026-12-10** from hourly plain-text saves: progress `speed / 4` an hour, carried over; edge = sum of `movement_cost / 3` over the 8-connected pixel line (5 of 10 edges exact); no infrastructure penalty seen |
+| O5 | Land movement: how far a division gets each hour and how long an edge is | **done 2026-12-10** from hourly plain-text saves: progress `speed / 4` an hour, carried over; edge = sum of `movement_cost / 3` over the 8-connected pixel line with `terrain.bmp` terrain (7 of 10 edges exact); no infrastructure penalty seen |
 | O8 | Research and production: points, ahead-of-time days, line output and efficiency | **done 2026-12-10** from the research screen and daily plain-text saves: points `110 × cost`, the wiki's shrinking penalty to the day (we count one day more); powered output 4.5 per factory, efficiency step `0.001 × cap² / current`, carry-over, unused slots −1 a day down to 10 |
 | O3 | Division stats shown by the game for known templates | **done** for Germany's "Infanterie-Division" (`docs/CANON.md`, "Division statistics") |
 | O3b | How the division's piercing is averaged | **done**: over all battalions and companies; the designer truncates |
@@ -560,16 +560,18 @@ cost of an edge (lines `<from> <to>` on standard input).
 | 10639 → 12691 (SOV) | plains → forest | 14.16666 | 1.0 | (32, 3) |
 | 12540 → 10661 (SOV) | plains → forest | 11.16666 | 0.75 | (−26, 9) |
 
-The pixel lines are between our province centres, which equalled the game's unit positions (`map/unitstacks.txt`)
-for all 20 provinces. The Soviet infantry is "Strelkovaya Diviziya" (9 infantry, support artillery: 4 km/h).
+The pixel lines are between our province centres, whose offsets equalled those of the game's unit positions
+(`map/unitstacks.txt`) for all 20 provinces (the absolute row differs by 1 or 2 pixels). The Soviet infantry is
+"Strelkovaya Diviziya" (9 infantry, support artillery: 4 km/h).
 
 Result: progress per hour = speed / 4; an edge is the sum over the `max(|dx|, |dy|) + 1` pixels of the line of
 `movement_cost / 3` (forest and hills 1.5, plains 1.0, urban 1.2): the first five rows exactly; the mixed ones fit
-with a whole number of pixels of each terrain (12 of 20, 19 of 33 and 13 of 27 forest pixels), and our tracer with
-each pixel's province terrain is 1 to 3 pixels off on them (`terrain.bmp` per pixel, probably). Infrastructure 1 to 3
-levels below the maximum did not slow anyone. The division at 0.75 has the same template as one at 1.0: cause not
-found. See `docs/CANON.md`, "Land movement"; tests `crates/sim/src/movement.rs` (`oracle_o5_edge_lengths`),
-`crates/sim/tests/slice.rs`.
+with a whole number of pixels of each terrain (12 of 20, 19 of 33 and 13 of 27 forest pixels), and our tracer is 1
+to 3 pixels off on three of them with every variant tried; reading each pixel's terrain from `terrain.bmp` makes 7
+of 10 exact (5 with the province's terrain). Infrastructure 1 to 3 levels below the maximum did not slow anyone.
+The division at 0.75 has the same template as one at 1.0: cause not found. See `docs/CANON.md`, "Land movement";
+tests `crates/sim/src/movement.rs` (`oracle_o5_edge_lengths`),
+`crates/sim/tests/slice.rs`, `crates/sim/tests/slice_real.rs`.
 
 ### O8: research and production (milestone M8)
 

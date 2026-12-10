@@ -1274,9 +1274,12 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   cavalry 1.25: **progress per hour = speed / 4**. Edge lengths (progress before + gain − progress after) of 10 land
   edges: **the sum over the 8-connected pixel line between the two centres, both ends included, of `movement_cost /
   3`** of each pixel; with the terrain of the province each pixel belongs to, 5 edges match to the last digit (13
-  forest pixels 6.5; 10 and 7 hill pixels 5 and 3.5) and 5 are 1 to 3 pixels of other terrain off (an urban-to-hills
-  edge is longer than all-hills, so the game probably reads each pixel's terrain from `terrain.bmp`; unmeasured).
-  The province centres we compute equalled the game's unit positions (`map/unitstacks.txt`) for all 20 provinces.
+  forest pixels 6.5; 10 and 7 hill pixels 5 and 3.5); with each pixel's terrain from `terrain.bmp` (palette index →
+  graphical terrain → category) 7 match (also 14.16666 and 11.16666 on two plains-to-forest edges). The other three
+  (10125→12097 4.63333, 7110→4164 3.2, 4780→7800 8.66666) are 1 to 3 pixels of other terrain off with every variant
+  tried (lines from the game's unit positions too); the cause is not found. The offsets between the two provinces'
+  centres we compute equalled those of the game's unit positions (`map/unitstacks.txt`, z counted from the bottom)
+  for all 20 provinces; the absolute row differs by 1 or 2 pixels.
   Infantry entering provinces 1 to 3 infrastructure levels below the maximum moved at full speed: **the
   infrastructure penalty is not applied** (what `INFRASTRUCTURE_MOVEMENT_SPEED_IMPACT` does is unknown). The old
   hypothesis (4-connected line, `speed / MAP_SCALE_PIXEL_TO_KM`) was 3 to 5 times slower than the game and is
@@ -1287,8 +1290,9 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   and hourly progress as measured above (`PIXEL_COST_DIVISOR = 3`, `SPEED_DIVISOR = 4`), the progress multiplied by
   `max(0, 1 + modifiers)`. Guesses:
   - a centre is the mean of the province's pixels, rounded down; the line's pixels are rounded as in
-    `movement::trace_cost`; each pixel takes its province's terrain; the cost is computed once per pair (from the
-    lower id) and used both ways;
+    `movement::trace_cost`; each pixel takes its `terrain.bmp` terrain (its province's where the bitmap is missing
+    or the index has no category with a cost); the cost is computed once per pair (from the lower id) and used both
+    ways;
   - the modifiers: the retreat bonus and low organisation (`ZERO_ORG_MOVEMENT_MODIFIER` at 0 organisation; on hostile
     moves scaled from 0 at `LOW_ORG_FOR_ATTACK` of full organisation to the full value at 0);
   - at most one province a hour; what is left at the end of a path is dropped; a new order starts at 0;
@@ -1301,10 +1305,11 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Unexplained: one infantry division of the same 4 km/h template gained 0.75 an hour (weather, supply or
   organisation?); `LAND_SPEED_MODIFIER` and `MAP_SCALE_PIXEL_TO_KM` play no part we could see.
 - Organisation while moving and at rest: see "Organisation regain" (oracle O7).
-- Not modelled yet: per-pixel terrain from `terrain.bmp`, rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather,
+- Not modelled yet: rivers (`RIVER_CROSSING_SPEED_PENALTY*`), supply, weather,
   fuel, attrition, strategic redeployment, naval transport, the empty-type adjacencies with rules (7, triggers).
 - Test: `crates/sim/src/movement.rs` (line tracing with the O5 edges, paths), `crates/sim/tests/slice.rs` (carry-over,
-  infrastructure), `crates/sim/tests/slice_real.rs` (the graph is symmetric, every starting division stands on it)
+  infrastructure), `crates/sim/tests/slice_real.rs` (7 O5 edges on game data, the graph is symmetric, every
+  starting division stands on it)
 
 ### Organisation regain
 - Status: **verified** by oracle O7 (2026-12-09, `0fd124c5`, all DLC) for six-battalion infantry at infrastructure

@@ -30,8 +30,9 @@ recorded in `CANON.md`.
       not remove organisation. Divisions now carry their recovery rate and average reliability (checked against
       O3, O3b and O6);
    5. oracle O5: **done 2026-12-10** from hourly plain-text saves of AI divisions: progress `speed / 4` an hour,
-      carried over; an edge is the sum of `movement_cost / 3` over the 8-connected pixel line (5 of 10 edges exact);
-      no infrastructure penalty seen; the old model was 3 to 5 times too slow and is replaced;
+      carried over; an edge is the sum of `movement_cost / 3` over the 8-connected pixel line, each pixel's terrain
+      from `terrain.bmp` (7 of 10 edges exact); no infrastructure penalty seen; the old model was 3 to 5 times too
+      slow and is replaced;
    6. state control following province control, so that the political map shows conquests;
    7. production and research (step 2 of "Current priority" in `ROADMAP.md`), then the minimal interface and the
       benchmark. **Research: 2026-12-10, measured by oracle O8** (`sim::research`, command `Research`, daily
@@ -63,8 +64,8 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
   slow (an El Salvador brigade with soft attack 9 against defense 60 takes weeks); 43 divisions are left out
   (`World::from_database_reported`); tank designs match O6 for light tanks, other archetypes are unmeasured.
 - Movement: no rivers, supply, weather, attrition, strategic redeployment, naval transport, military access or
-  allies; each pixel takes its province's terrain (the game seems to read `terrain.bmp`: 5 of 10 measured edges are
-  1 to 3 pixels off); one division moving at 0.75 of its speed is unexplained.
+  allies; 3 of 10 measured edges are 1 to 3 pixels of terrain off for a reason not found; one division moving at
+  0.75 of its speed is unexplained.
 - Organisation regain: no supply penalty or modifiers (technology, doctrine, ideas); the edges of the 25%/80% bands
   are guesses.
 - Research: no research bonuses of any kind; technologies with an `allow` trigger cannot be chosen; a finished

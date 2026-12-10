@@ -3,7 +3,7 @@
 //! data gives the same rules).
 
 use data::Database;
-use map::ProvinceMap;
+use map::{IndexedLayer, ProvinceMap};
 
 use crate::land_combat::{CombatError, CombatRules, Guesses};
 use crate::movement::{MissingDefine, MovementRules, Network, NetworkReport};
@@ -57,14 +57,15 @@ impl Default for Rules {
 
 impl Rules {
     /// The rules of the loaded game, with the province graph from the province bitmap.
-    pub fn from_game(db: &Database, map: &ProvinceMap) -> (Rules, RulesReport) {
+    /// `terrain` is `terrain.bmp` for the path costs (see [`Network::build`]); `None` uses the provinces' terrain.
+    pub fn from_game(db: &Database, map: &ProvinceMap, terrain: Option<&IndexedLayer>) -> (Rules, RulesReport) {
         let mut report = RulesReport::default();
         let combat = CombatRules::from_defines(&db.defines).map_err(|e| report.combat = Some(e)).ok();
         let movement = MovementRules::from_defines(&db.defines).map_err(|e| report.movement = Some(e)).ok();
         let organisation = OrgRules::from_defines(&db.defines).map_err(|e| report.organisation = Some(e)).ok();
         let research = ResearchRules::from_database(db).map_err(|e| report.research = Some(e)).ok();
         let production = ProductionRules::from_database(db).map_err(|e| report.production = Some(e)).ok();
-        let (network, network_report) = Network::build(db, map);
+        let (network, network_report) = Network::build(db, map, terrain);
         report.network = network_report;
         (Rules { combat, guesses: Guesses::best_fit(), movement, organisation, research, production, network }, report)
     }

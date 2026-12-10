@@ -44,7 +44,8 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let (rules, rules_report) = Rules::from_game(&db, &map);
+    let terrain = map::load_indexed_layer(&vfs, map::MapLayer::Terrain).ok();
+    let (rules, rules_report) = Rules::from_game(&db, &map, terrain.as_ref());
     let edges: usize = rules.network.nodes.values().map(|n| n.edges.len()).sum();
     println!("loaded in {:.1?}", loading.elapsed());
     println!(

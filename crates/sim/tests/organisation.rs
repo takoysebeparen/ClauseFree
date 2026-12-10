@@ -21,7 +21,8 @@ fn oracle_o7_on_game_data() {
     let vfs = vfs::Vfs::new(vfs::discover_game_layers(Path::new(&dir)));
     let (db, _report) = data::Database::load(&vfs, &data::LoadOptions::default());
     let map = map::load_province_map(&vfs, &db.provinces).unwrap_or_else(|e| panic!("{e}"));
-    let (rules, report) = Rules::from_game(&db, &map);
+    let terrain = map::load_indexed_layer(&vfs, map::MapLayer::Terrain).ok();
+    let (rules, report) = Rules::from_game(&db, &map, terrain.as_ref());
     assert_eq!(report.organisation, None);
     let org = rules.organisation.as_ref().unwrap_or_else(|| panic!("regain rules"));
     assert_eq!(rules.network.infrastructure_max, 5);
