@@ -101,9 +101,17 @@ pub struct TechDef {
     /// Country modifiers: every other `name = number` entry. Names are not checked here.
     pub modifiers: NumberList,
     pub unit_stats: Vec<UnitStats>,
+    /// The [`TECH_SCRIPTS`] blocks the technology writes (`allow`, `allow_branch`, ...), once each, in that order.
+    /// Their content is the script VM's; the research system needs to know that an `allow` exists.
+    pub scripts: Vec<String>,
 }
 
 impl TechDef {
+    /// Whether the technology writes the script block `key` (one of [`TECH_SCRIPTS`]).
+    pub fn has_script(&self, key: &str) -> bool {
+        self.scripts.iter().any(|s| s == key)
+    }
+
     pub fn flag(&self, key: &str) -> Option<bool> {
         self.flags.iter().find(|(k, _)| k == key).map(|(_, v)| *v)
     }
@@ -271,6 +279,11 @@ pub fn parse_file(src: &Source, report: &mut Report, out: &mut Technologies) {
 fn parse_tech(entry: &Entry<'_>, block: &Block<'_>, constants: &Constants, ctx: &mut Ctx<'_, '_>) -> TechDef {
     let mut f = Fields::new(block, S);
     let mut t = TechDef { name: entry.key.text.to_string(), file: ctx.src.path.clone(), ..Default::default() };
+    t.scripts = TECH_SCRIPTS
+        .iter()
+        .filter(|key| block.entries().any(|e| e.key.text == **key))
+        .map(|key| key.to_string())
+        .collect();
     f.defer_matching(|k| TECH_SCRIPTS.contains(&k));
     if let Some(e) = f.take("research_cost") {
         t.research_cost = constants.fixed(ctx, e, "technology.research_cost");

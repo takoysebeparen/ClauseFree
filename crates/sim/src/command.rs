@@ -14,6 +14,7 @@ use data::provinces::ProvinceId;
 use data::states::StateId;
 
 use crate::army::DivisionId;
+use crate::research::Blocked;
 use crate::time::GameTime;
 
 /// Who issued a command: a player slot (human or AI). Lower slots execute first within a tick.
@@ -38,6 +39,9 @@ pub enum CommandKind {
     /// division is cancels its order. Any issuer may order any division for now (issuers are not tied to countries
     /// yet). Guess: a new order starts with no progress, even towards the same next province.
     Move { division: DivisionId, target: ProvinceId },
+    /// Puts a technology in one of a country's research slots, or empties the slot (`None`); see
+    /// [`crate::research`]. The slot's saved days go to the new technology; progress on the old one is kept.
+    Research { country: Tag, slot: usize, tech: Option<String> },
 }
 
 /// A command for a given tick.
@@ -83,6 +87,16 @@ pub enum Rejection {
     NoPath {
         division: DivisionId,
         target: ProvinceId,
+    },
+    /// The rules have no research.
+    NoResearch,
+    UnknownSlot {
+        country: Tag,
+        slot: usize,
+    },
+    CannotResearch {
+        tech: String,
+        why: Blocked,
     },
 }
 

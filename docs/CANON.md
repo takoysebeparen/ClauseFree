@@ -340,8 +340,11 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Doctrines are no longer technologies (since 1.17 they live in `common/doctrines`), though the doctrine folders
   are still declared in `technology_folders`. Technology sharing groups (`common/technology_sharing`) are not loaded
   yet.
+- Each technology also records which of those script blocks it writes (`TechDef::scripts`), so the research system
+  knows that an `allow` exists (see "Research").
 - **To measure:** how `research_cost`, `start_year` (ahead-of-time penalty) and `research_cost_coeff` combine into
-  research time; what a `dependencies` value (`= 1`) means; what `XOR` does when both sides are researched by effect.
+  research time (first version from defines and wiki: "Research"); what a `dependencies` value (`= 1`) means; what
+  `XOR` does when both sides are researched by effect.
 - Original defects found: `excavation1`-`excavation5` have `path = { research_cost_coeff = 1 }` without a target
   (reported); three empty `path = { }` blocks (ignored); `air_equipment` declared twice in `technology_categories`;
   `advanced_modern_tank_turret_tech` enables the module `advanced_modern_tank_turret`, which no file defines.
@@ -1320,6 +1323,37 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   `army_morale_factor`), recent paradrops, reliability bonuses of support companies.
 - Test: `crates/sim/src/organisation.rs` (tooltips and every hourly reading of O7), `crates/sim/tests/organisation.rs`
   (O7 on game data), `crates/sim/tests/division.rs` (O3/O3b recovery and reliability), `crates/sim/tests/slice.rs`
+
+### Research
+- Status: wiki-only (first version 2026-12-10, not yet measured by an oracle)
+- Source: defines `NTechnology.BASE_TECH_COST = 110` ("Base cost for a tech. multiplied with tech cost and ahead of
+  time penalties"), `BASE_YEAR_AHEAD_PENALTY_FACTOR = 2`, `BASE_RESEARCH_POINTS_SAVED = 30` ("Base amount of research
+  points a country can save per slot"), `MIN_RESEARCH_SPEED = 0.1`, `NCountry.BASE_RESEARCH_SLOTS = 2`; the
+  technology files; country history `set_research_slots`; wiki pages "Research" and "Technology modding" (read
+  2026-12-09) as hypotheses.
+- Ours (`sim::research`): a technology takes `BASE_TECH_COST × research_cost` days at normal speed; research speed
+  bonuses add up and divide that time; the speed never falls below `MIN_RESEARCH_SPEED`. Each day progress grows by
+  `(1 + bonus) / (days × (1 + BASE_YEAR_AHEAD_PENALTY_FACTOR × years ahead))`, with the years ahead recomputed every
+  day (the wiki's script), so the penalty shrinks while the research runs. An empty slot saves days up to
+  `BASE_RESEARCH_POINTS_SAVED`; they are spent on the next technology put in it. A technology needs one of the
+  technologies whose `path` leads to it (if any), all of its `dependencies` and none of its `XOR`. Countries start
+  with the technologies of their history (with DLC `if` blocks run) and its top-level `set_research_slots`, else
+  `BASE_RESEARCH_SLOTS`.
+- Conflict: the wiki's "Technology modding" says `research_cost = 1` is 100 days; the define and the wiki's
+  "Research" page say 110. We use the define.
+- **Guesses:** a technology becomes current on 1 January of its `start_year`; an idle slot saves one day a day;
+  saved days count at the rate of the day they are spent; progress past completion is lost; progress on a
+  technology taken out of its slot is kept; completion is checked right after each day's progress (so 110 days of
+  `1/110`, cut to five decimals, need a 111th day: the original's rounding is unmeasured).
+- Not modelled yet: every research bonus (ideas, technologies such as `research_speed_factor`, difficulty, laws,
+  design teams, licences, technology sharing, limited-use and ahead-of-time bonuses), `research_cost_coeff` of paths,
+  what a `dependencies` value means; technologies with an `allow` trigger (133, mostly `always = no` and special
+  projects) or `is_special_project_tech`, and those outside a non-doctrine research folder, cannot be chosen; a
+  completed technology only becomes known (its unlocks and modifiers do not reach the world yet).
+- **To measure (oracle):** the research screen's days for a technology at the start (no penalty, one and two years
+  ahead), with and without a research bonus; days saved by an idle slot; what happens to progress when a slot
+  changes.
+- Test: `crates/sim/src/research.rs`, `crates/sim/tests/research.rs` (game data), `crates/sim/tests/slice.rs`
 
 ### Map rendering
 - Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses

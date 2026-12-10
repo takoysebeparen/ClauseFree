@@ -1,0 +1,58 @@
+//! Research on the real game data: the defines are read, countries start with their history's technologies and
+//! slots, and the availability rules follow the technology files. The numbers are not measured in the game yet (see
+//! `docs/CANON.md`, "Research"). Needs `HOI4_DIR`; skipped without it.
+
+use std::path::Path;
+
+use common::Fixed;
+use data::Tag;
+use sim::research::Blocked;
+use sim::time::GameTime;
+use sim::{Rules, Setup, World};
+
+fn f(s: &str) -> Fixed {
+    Fixed::parse(s).unwrap_or_else(|e| panic!("{s}: {e:?}"))
+}
+
+fn tag(s: &str) -> Tag {
+    Tag::parse(s).unwrap_or_else(|| panic!("tag {s}"))
+}
+
+#[test]
+fn research_on_game_data() {
+    let Ok(dir) = std::env::var("HOI4_DIR") else { return };
+    let vfs = vfs::Vfs::new(vfs::discover_game_layers(Path::new(&dir)));
+    let (db, _report) = data::Database::load(&vfs, &data::LoadOptions::default());
+    let map = map::load_province_map(&vfs, &db.provinces).unwrap_or_else(|e| panic!("{e}"));
+    let (rules, report) = Rules::from_game(&db, &map);
+    assert_eq!(report.research, None);
+    let r = rules.research.as_ref().unwrap_or_else(|| panic!("research rules"));
+    assert_eq!(
+        (r.base_days, r.year_ahead_penalty, r.saved_days_max, r.min_speed),
+        (f("110"), f("2"), f("30"), f("0.1"))
+    );
+
+    let world = World::from_database(&db, &Setup::default()).unwrap_or_else(|e| panic!("{e}"));
+    // `set_research_slots = 3` (Poland) and `= 4` (Germany; its `= 5` is in the 1939 block); Afghanistan sets none.
+    assert_eq!(world.research[&tag("POL")].slots.len(), 3);
+    assert_eq!(world.research[&tag("GER")].slots.len(), 4);
+    assert_eq!(world.research[&tag("AFG")].slots.len(), 2, "NCountry.BASE_RESEARCH_SLOTS");
+
+    let pol = &world.research[&tag("POL")];
+    assert!(pol.known.contains("infantry_weapons1"));
+    // infantry_weapons1 leads to infantry_weapons2 (research_cost 1.5, start_year 1938).
+    assert_eq!(pol.can_start(r, "infantry_weapons2"), Ok(()));
+    assert_eq!(pol.can_start(r, "infantry_weapons1"), Err(Blocked::AlreadyKnown));
+    // Two years ahead at the start: +400%, so 165 × 5 = 825 days at that rate.
+    let iw2 = &r.techs["infantry_weapons2"];
+    assert_eq!(iw2.cost, f("1.5"));
+    assert_eq!(iw2.parents, ["infantry_weapons1"]);
+    assert_eq!(r.daily_progress(iw2, Fixed::ZERO, world.time), Fixed::ONE.checked_div(f("825")).unwrap_or(Fixed::ZERO));
+    let in_1938 = GameTime(1938 * sim::time::HOURS_PER_YEAR);
+    assert_eq!(r.daily_progress(iw2, Fixed::ZERO, in_1938), Fixed::ONE.checked_div(f("165")).unwrap_or(Fixed::ZERO));
+
+    // Technologies behind an `allow` trigger wait for the script VM.
+    let allowed = db.technologies.list.iter().filter(|t| t.has_script("allow")).count();
+    assert!(allowed > 100, "{allowed}");
+    assert!(db.technologies.list.iter().filter(|t| t.has_script("allow")).all(|t| !r.techs[&t.name].selectable));
+}

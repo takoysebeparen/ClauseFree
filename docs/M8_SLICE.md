@@ -33,7 +33,9 @@ recorded in `CANON.md`.
       infrastructure, an attack), to test the movement guesses and the unknown `LAND_SPEED_MODIFIER`;
    6. state control following province control, so that the political map shows conquests;
    7. production and research (step 2 of "Current priority" in `ROADMAP.md`), then the minimal interface and the
-      benchmark.
+      benchmark. **Research: first version 2026-12-10, not yet measured** (`sim::research`, command `Research`, daily
+      system): slots from history, days from `BASE_TECH_COST × research_cost` with the ahead-of-time penalty, saved
+      days, prerequisites. CANON: "Research". Production is next.
 
 ## How to see it
 
@@ -60,6 +62,9 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
   allies; the speed scale is unmeasured.
 - Organisation regain: no supply penalty or modifiers (technology, doctrine, ideas); the edges of the 25%/80% bands
   are guesses.
+- Research: no research bonuses of any kind; technologies with an `allow` trigger cannot be chosen; a finished
+  technology does not yet change units, equipment or modifiers; the numbers are from defines and the wiki, not
+  measured.
 - Wars have no goals, sides or peace; any command issuer may order any division.
 - The political map still colours states by their starting controller.
 - Speed of the code itself: finding the divisions in a province scans every division (fine for 1378; an index by

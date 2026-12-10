@@ -8,6 +8,7 @@ use map::ProvinceMap;
 use crate::land_combat::{CombatError, CombatRules, Guesses};
 use crate::movement::{MissingDefine, MovementRules, Network, NetworkReport};
 use crate::organisation::OrgRules;
+use crate::research::ResearchRules;
 
 /// Read-only inputs of the systems and commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub struct Rules {
     pub movement: Option<MovementRules>,
     /// `None`: divisions do not regain organisation.
     pub organisation: Option<OrgRules>,
+    /// `None`: nothing is researched.
+    pub research: Option<ResearchRules>,
     pub network: Network,
 }
 
@@ -29,17 +32,19 @@ pub struct RulesReport {
     pub combat: Option<CombatError>,
     pub movement: Option<MissingDefine>,
     pub organisation: Option<MissingDefine>,
+    pub research: Option<MissingDefine>,
     pub network: NetworkReport,
 }
 
 impl Default for Rules {
-    /// No combat, no movement, no regain, no provinces: for worlds that only keep the clock and the political map.
+    /// No combat, no movement, no regain, no research, no provinces: for worlds that only keep the clock and the political map.
     fn default() -> Rules {
         Rules {
             combat: None,
             guesses: Guesses::best_fit(),
             movement: None,
             organisation: None,
+            research: None,
             network: Network::default(),
         }
     }
@@ -52,8 +57,9 @@ impl Rules {
         let combat = CombatRules::from_defines(&db.defines).map_err(|e| report.combat = Some(e)).ok();
         let movement = MovementRules::from_defines(&db.defines).map_err(|e| report.movement = Some(e)).ok();
         let organisation = OrgRules::from_defines(&db.defines).map_err(|e| report.organisation = Some(e)).ok();
+        let research = ResearchRules::from_database(db).map_err(|e| report.research = Some(e)).ok();
         let (network, network_report) = Network::build(db, map);
         report.network = network_report;
-        (Rules { combat, guesses: Guesses::best_fit(), movement, organisation, network }, report)
+        (Rules { combat, guesses: Guesses::best_fit(), movement, organisation, research, network }, report)
     }
 }

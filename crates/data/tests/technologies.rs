@@ -136,6 +136,8 @@ fn technologies_keep_unlocks_paths_and_bonuses() {
     assert_eq!(w.enable_equipment_modules[0].names, ["tank_heavy_machine_gun"]);
     assert_eq!(w.enable_subunits[0].names, ["infantry"]);
     assert!(w.modifiers.is_empty() && w.unit_stats.is_empty());
+    assert_eq!(w.scripts, ["allow", "ai_will_do"], "in TECH_SCRIPTS order");
+    assert!(w.has_script("allow"));
 
     let w1 = t.get("infantry_weapons1").expect("infantry_weapons1");
     assert_eq!(w1.modifier("research_speed_factor"), Some(fixed("0.03")));
@@ -159,6 +161,8 @@ fn technologies_keep_unlocks_paths_and_bonuses() {
     assert_eq!(w1.text("xp_research_type"), Some("navy"));
     assert_eq!(w1.text("desc"), Some("SPECIAL_DESC"));
     assert!(w1.folders.is_empty(), "position without y");
+    assert_eq!(w1.scripts, ["on_research_complete"]);
+    assert!(!w1.has_script("allow"));
 
     assert_eq!(report.count(&IssueKind::Missing("leads_to_tech")), 1);
     assert_eq!(report.count(&IssueKind::Missing("building and level")), 1);

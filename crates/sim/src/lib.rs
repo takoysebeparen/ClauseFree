@@ -32,6 +32,7 @@ pub mod land_combat;
 pub mod movement;
 pub mod organisation;
 pub mod parallel;
+pub mod research;
 pub mod rng;
 pub mod rules;
 pub mod time;
@@ -62,9 +63,14 @@ pub trait System: Send + Sync {
 }
 
 /// The systems of the playable slice, in the order they run each hour: movement (which opens battles), land combat,
-/// then organisation regain. The order is our choice; the original's is unmeasured.
+/// then organisation regain; once a day research. The order is our choice; the original's is unmeasured.
 pub fn slice_systems() -> Vec<Box<dyn System>> {
-    vec![Box::new(movement::Marching), Box::new(battle::LandCombat), Box::new(organisation::OrgRegain)]
+    vec![
+        Box::new(movement::Marching),
+        Box::new(battle::LandCombat),
+        Box::new(organisation::OrgRegain),
+        Box::new(research::Researching),
+    ]
 }
 
 /// What one step did.
@@ -239,6 +245,29 @@ fn apply(world: &mut World, rules: &Rules, kind: &CommandKind) -> Outcome {
             if let Some(d) = world.divisions.get_mut(division) {
                 d.movement = Some(movement::Movement { path, progress: common::Fixed::ZERO, retreat: false });
             }
+            Outcome::Applied
+        }
+        CommandKind::Research { country, slot, tech } => {
+            let Some(r) = rules.research.as_ref() else {
+                return Outcome::Rejected(Rejection::NoResearch);
+            };
+            let now = world.time;
+            let Some(c) = world.research.get_mut(country) else {
+                return Outcome::Rejected(Rejection::UnknownCountry(*country));
+            };
+            let Some(current) = c.slots.get(*slot) else {
+                return Outcome::Rejected(Rejection::UnknownSlot { country: *country, slot: *slot });
+            };
+            if let Some(t) = tech {
+                // Choosing again the technology already in this slot changes nothing.
+                if current.tech.as_deref() == Some(t.as_str()) {
+                    return Outcome::Applied;
+                }
+                if let Err(why) = c.can_start(r, t) {
+                    return Outcome::Rejected(Rejection::CannotResearch { tech: t.clone(), why });
+                }
+            }
+            c.assign(r, *slot, tech.as_deref(), now);
             Outcome::Applied
         }
     }

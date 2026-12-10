@@ -11,8 +11,10 @@ use sim::division::DivisionStats;
 use sim::land_combat::{CombatRules, Guesses};
 use sim::movement::{Edge, MovementRules, Network, Node};
 use sim::organisation::OrgRules;
+use sim::research::{Blocked, CountryResearch, ResearchRules, Slot, TechInfo};
 use sim::time::GameTime;
 use sim::{Command, CommandKind, Issuer, Rules, Simulation, World, slice_systems};
+use std::collections::BTreeMap;
 
 fn f(s: &str) -> Fixed {
     Fixed::parse(s).unwrap_or_else(|e| panic!("{s}: {e:?}"))
@@ -90,7 +92,31 @@ fn rules() -> Rules {
         guesses: Guesses::best_fit(),
         movement: Some(movement),
         organisation: Some(organisation),
+        research: Some(research_rules()),
         network,
+    }
+}
+
+/// The base game's research defines (read 2026-12-09) and two technologies: `basic` (cost 1, current in 1936) leads
+/// to `improved` (cost 1, current in 1937).
+fn research_rules() -> ResearchRules {
+    let tech = |start_year: i64, parents: &[&str]| TechInfo {
+        cost: Fixed::ONE,
+        start_year: Some(start_year),
+        parents: parents.iter().map(|p| p.to_string()).collect(),
+        dependencies: Vec::new(),
+        excludes: Vec::new(),
+        selectable: true,
+    };
+    let mut techs = BTreeMap::new();
+    techs.insert("basic".to_string(), tech(1936, &[]));
+    techs.insert("improved".to_string(), tech(1937, &["basic"]));
+    ResearchRules {
+        base_days: f("110"),
+        year_ahead_penalty: f("2"),
+        saved_days_max: f("30"),
+        min_speed: f("0.1"),
+        techs,
     }
 }
 
@@ -137,6 +163,7 @@ fn world(seed: u64) -> World {
     ];
     w.divisions.insert(DivisionId(1), division("AAA", 0, 1));
     w.divisions.insert(DivisionId(2), division("BBB", 1, 3));
+    w.research.insert(tag("AAA"), CountryResearch { slots: vec![Slot::default()], ..Default::default() });
     w
 }
 
@@ -399,4 +426,55 @@ fn the_same_orders_give_the_same_world() {
     };
     assert_eq!(run(11), run(11));
     assert_ne!(run(11), run(12));
+}
+
+fn research(sim: &Simulation) -> &CountryResearch {
+    &sim.world().research[&tag("AAA")]
+}
+
+fn research_order(sim: &mut Simulation, slot: usize, tech: Option<&str>) {
+    order(sim, CommandKind::Research { country: tag("AAA"), slot, tech: tech.map(str::to_string) });
+}
+
+#[test]
+fn a_technology_is_researched_in_its_days() {
+    let mut sim = simulation(world(1));
+    // The order executes in hour 1 of 1 January 1936; research runs at each midnight.
+    research_order(&mut sim, 0, Some("basic"));
+    sim.run_hours(110 * 24);
+    assert_eq!(last_outcome(&sim), Outcome::Applied);
+    // 110 days of 1/110 each, cut to five decimals, fall just short of 1.
+    assert!(!research(&sim).known.contains("basic"));
+    assert_eq!(research(&sim).slots[0].tech.as_deref(), Some("basic"));
+    sim.run_hours(24);
+    assert!(research(&sim).known.contains("basic"));
+    assert_eq!(research(&sim).slots[0].tech, None, "the slot is free again");
+}
+
+#[test]
+fn research_orders_are_checked() {
+    let mut sim = simulation(world(1));
+    research_order(&mut sim, 0, Some("improved"));
+    sim.run_hours(1);
+    assert_eq!(
+        last_outcome(&sim),
+        Outcome::Rejected(Rejection::CannotResearch { tech: "improved".into(), why: Blocked::NoParent })
+    );
+    research_order(&mut sim, 1, Some("basic"));
+    sim.run_hours(1);
+    assert_eq!(last_outcome(&sim), Outcome::Rejected(Rejection::UnknownSlot { country: tag("AAA"), slot: 1 }));
+    order(&mut sim, CommandKind::Research { country: tag("BBB"), slot: 0, tech: Some("basic".into()) });
+    sim.run_hours(1);
+    assert_eq!(last_outcome(&sim), Outcome::Rejected(Rejection::UnknownCountry(tag("BBB"))));
+}
+
+#[test]
+fn an_idle_slot_saves_days_for_the_next_technology() {
+    let mut sim = simulation(world(1));
+    sim.run_hours(40 * 24);
+    assert_eq!(research(&sim).slots[0].saved, f("30"), "capped at BASE_RESEARCH_POINTS_SAVED");
+    research_order(&mut sim, 0, Some("basic"));
+    sim.run_hours(1);
+    assert_eq!(research(&sim).slots[0].saved, Fixed::ZERO);
+    assert_eq!(research(&sim).progress["basic"], f("30") * Fixed::ONE.checked_div(f("110")).unwrap_or(Fixed::ZERO));
 }
