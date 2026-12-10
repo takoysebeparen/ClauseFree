@@ -5,14 +5,17 @@
 use common::Fixed;
 use data::Tag;
 use data::provinces::ProvinceId;
+use data::states::StateId;
 use sim::army::{Division, DivisionId, Template, TemplateId};
 use sim::command::{Outcome, Rejection};
 use sim::division::DivisionStats;
 use sim::land_combat::{CombatRules, Guesses};
 use sim::movement::{Edge, MovementRules, Network, Node};
 use sim::organisation::OrgRules;
+use sim::production::{CannotProduce, CountryProduction, Producible, ProductionRules};
 use sim::research::{Blocked, CountryResearch, ResearchRules, Slot, TechInfo};
 use sim::time::GameTime;
+use sim::world::StateControl;
 use sim::{Command, CommandKind, Issuer, Rules, Simulation, World, slice_systems};
 use std::collections::BTreeMap;
 
@@ -93,7 +96,27 @@ fn rules() -> Rules {
         movement: Some(movement),
         organisation: Some(organisation),
         research: Some(research_rules()),
+        production: Some(production_rules()),
         network,
+    }
+}
+
+/// The base game's production defines (read 2026-12-10) and one equipment, `rifle` (cost 0.5), enabled by `basic`.
+fn production_rules() -> ProductionRules {
+    let mut equipment = BTreeMap::new();
+    equipment.insert(
+        "rifle".to_string(),
+        Producible { cost: f("0.5"), max_factories: None, technologies: vec!["basic".into()] },
+    );
+    ProductionRules {
+        factory_output: f("3.5"),
+        start_efficiency: f("0.1"),
+        max_efficiency: f("0.5"),
+        growth: f("0.001"),
+        unused_loss: f("0.01"),
+        max_per_line: 150,
+        factory_buildings: vec!["arms_factory".into()],
+        equipment,
     }
 }
 
@@ -164,6 +187,10 @@ fn world(seed: u64) -> World {
     w.divisions.insert(DivisionId(1), division("AAA", 0, 1));
     w.divisions.insert(DivisionId(2), division("BBB", 1, 3));
     w.research.insert(tag("AAA"), CountryResearch { slots: vec![Slot::default()], ..Default::default() });
+    // AAA's state 1 has 4 military factories.
+    w.states.insert(StateId(1), StateControl { owner: Some(tag("AAA")), controller: Some(tag("AAA")) });
+    w.military_factories.insert(StateId(1), 4);
+    w.production.insert(tag("AAA"), CountryProduction::default());
     w
 }
 
@@ -477,4 +504,78 @@ fn an_idle_slot_saves_days_for_the_next_technology() {
     sim.run_hours(1);
     assert_eq!(research(&sim).slots[0].saved, Fixed::ZERO);
     assert_eq!(research(&sim).progress["basic"], f("30") * Fixed::ONE.checked_div(f("110")).unwrap_or(Fixed::ZERO));
+}
+
+fn stockpile(sim: &Simulation, equipment: &str) -> i64 {
+    sim.world().production[&tag("AAA")].stockpile.get(equipment).copied().unwrap_or(0)
+}
+
+fn add_line(sim: &mut Simulation, factories: i64) {
+    let kind = CommandKind::AddProductionLine { country: tag("AAA"), equipment: "rifle".into(), factories };
+    order(sim, kind);
+}
+
+#[test]
+fn military_factories_produce_on_a_line() {
+    let mut w = world(1);
+    w.research.get_mut(&tag("AAA")).unwrap_or_else(|| panic!("AAA")).known.insert("basic".into());
+    let mut sim = simulation(w);
+    add_line(&mut sim, 10);
+    sim.run_hours(24);
+    assert_eq!(last_outcome(&sim), Outcome::Applied);
+    let line = &sim.world().production[&tag("AAA")].lines[0];
+    // Asks for 10, the country has 4: 4 × 3.5 × 10% = 1.4 of cost, two rifles of 0.5 and 0.4 left.
+    assert_eq!(line.assigned, 4);
+    assert_eq!(stockpile(&sim, "rifle"), 2);
+    assert_eq!(line.progress, f("0.4"));
+    assert_eq!(line.efficiency[0], f("0.1025"));
+    assert_eq!(line.efficiency[9], f("0.1"), "unused slots stay at the base");
+}
+
+#[test]
+fn an_occupied_state_gives_its_owner_no_factories() {
+    let mut w = world(1);
+    w.research.get_mut(&tag("AAA")).unwrap_or_else(|| panic!("AAA")).known.insert("basic".into());
+    w.states.insert(StateId(1), StateControl { owner: Some(tag("AAA")), controller: Some(tag("BBB")) });
+    let mut sim = simulation(w);
+    add_line(&mut sim, 4);
+    sim.run_hours(24);
+    assert_eq!(sim.world().production[&tag("AAA")].lines[0].assigned, 0);
+    assert_eq!(stockpile(&sim, "rifle"), 0);
+}
+
+#[test]
+fn production_orders_are_checked() {
+    let mut sim = simulation(world(1));
+    add_line(&mut sim, 4);
+    sim.run_hours(1);
+    assert_eq!(
+        last_outcome(&sim),
+        Outcome::Rejected(Rejection::CannotProduce { equipment: "rifle".into(), why: CannotProduce::NotEnabled })
+    );
+    order(&mut sim, CommandKind::AddProductionLine { country: tag("AAA"), equipment: "tank".into(), factories: 1 });
+    sim.run_hours(1);
+    assert_eq!(
+        last_outcome(&sim),
+        Outcome::Rejected(Rejection::CannotProduce { equipment: "tank".into(), why: CannotProduce::NotProducible })
+    );
+    order(&mut sim, CommandKind::SetLineFactories { country: tag("AAA"), line: 0, factories: 2 });
+    sim.run_hours(1);
+    assert_eq!(last_outcome(&sim), Outcome::Rejected(Rejection::UnknownLine { country: tag("AAA"), line: 0 }));
+}
+
+#[test]
+fn a_researched_technology_opens_production() {
+    let mut sim = simulation(world(1));
+    research_order(&mut sim, 0, Some("basic"));
+    sim.run_hours(111 * 24);
+    assert!(research(&sim).known.contains("basic"));
+    add_line(&mut sim, 4);
+    order(&mut sim, CommandKind::SetLineFactories { country: tag("AAA"), line: 0, factories: 1 });
+    sim.run_hours(1);
+    assert_eq!(last_outcome(&sim), Outcome::Applied);
+    assert_eq!(sim.world().production[&tag("AAA")].lines[0].factories, 1);
+    order(&mut sim, CommandKind::RemoveProductionLine { country: tag("AAA"), line: 0 });
+    sim.run_hours(1);
+    assert!(sim.world().production[&tag("AAA")].lines.is_empty());
 }

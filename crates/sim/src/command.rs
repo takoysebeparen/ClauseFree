@@ -14,6 +14,7 @@ use data::provinces::ProvinceId;
 use data::states::StateId;
 
 use crate::army::DivisionId;
+use crate::production::CannotProduce;
 use crate::research::Blocked;
 use crate::time::GameTime;
 
@@ -42,6 +43,14 @@ pub enum CommandKind {
     /// Puts a technology in one of a country's research slots, or empties the slot (`None`); see
     /// [`crate::research`]. The slot's saved days go to the new technology; progress on the old one is kept.
     Research { country: Tag, slot: usize, tech: Option<String> },
+    /// Opens a production line of `equipment` with `factories` military factories, after the country's other lines
+    /// ([`crate::production`]). The count is clamped to 0 and the line's limit.
+    AddProductionLine { country: Tag, equipment: String, factories: i64 },
+    /// Changes how many factories a line asks for: new factories start at base efficiency, removed ones are taken
+    /// from the end of the line.
+    SetLineFactories { country: Tag, line: usize, factories: i64 },
+    /// Closes a line; its progress towards the next unit is lost (a guess).
+    RemoveProductionLine { country: Tag, line: usize },
 }
 
 /// A command for a given tick.
@@ -97,6 +106,16 @@ pub enum Rejection {
     CannotResearch {
         tech: String,
         why: Blocked,
+    },
+    /// The rules have no production.
+    NoProduction,
+    UnknownLine {
+        country: Tag,
+        line: usize,
+    },
+    CannotProduce {
+        equipment: String,
+        why: CannotProduce,
     },
 }
 

@@ -3,7 +3,7 @@
 //! State is plain data in ordered containers (`BTreeMap`, sorted `Vec`) indexed by stable ids, so iteration order is
 //! defined and the hash is reproducible. It grows system by system; for now it holds the clock, the generator, the
 //! political map at the start date (who owns and who controls each state and each land province), the wars, the
-//! divisions with their templates, the battles being fought and each country's research.
+//! divisions with their templates, the battles being fought, each country's research and its production with the military factories.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -15,6 +15,7 @@ use data::{Database, Date, Tag};
 use crate::army::{ArmyIssue, Division, DivisionId, Template, start_army};
 use crate::battle::Battle;
 use crate::hash::{StateHash, StateHasher, hash_of};
+use crate::production::{CountryProduction, factory_buildings, start_factories};
 use crate::research::{CountryResearch, start_research};
 use crate::rng::Rng;
 use crate::time::{GameTime, TimeError};
@@ -60,6 +61,10 @@ pub struct World {
     pub battles: BTreeMap<ProvinceId, Battle>,
     /// Each country's research ([`crate::research`]).
     pub research: BTreeMap<Tag, CountryResearch>,
+    /// Military factories of each state that has any ([`crate::production`]).
+    pub military_factories: BTreeMap<StateId, i64>,
+    /// Each country's production lines and stockpile ([`crate::production`]).
+    pub production: BTreeMap<Tag, CountryProduction>,
 }
 
 /// The key of a war between `a` and `b` in [`World::wars`].
@@ -113,6 +118,8 @@ impl World {
             divisions: BTreeMap::new(),
             battles: BTreeMap::new(),
             research: BTreeMap::new(),
+            military_factories: BTreeMap::new(),
+            production: BTreeMap::new(),
         }
     }
 
@@ -126,7 +133,8 @@ impl World {
     ///
     /// Every country gets the army of its order of battle ([`crate::army::start_army`]); divisions that cannot be
     /// built are left out (see [`World::from_database_reported`]), and its starting technologies and research slots
-    /// ([`crate::research::start_research`]). No war is running.
+    /// ([`crate::research::start_research`]), the military factories of the states' history
+    /// ([`crate::production::start_factories`]) and no production lines. No war is running.
     pub fn from_database(db: &Database, setup: &Setup) -> Result<World, SetupError> {
         World::from_database_reported(db, setup).map(|(world, _)| world)
     }
@@ -160,6 +168,8 @@ impl World {
         // Without the define a country whose history sets no slots has none.
         let base_slots = db.defines.number(BASE_RESEARCH_SLOTS_DEFINE).map_or(0, |n| n.trunc());
         world.research = start_research(db, base_slots, &world.countries);
+        world.military_factories = start_factories(db, &factory_buildings(db));
+        world.production = world.countries.iter().map(|t| (*t, CountryProduction::default())).collect();
         Ok((world, army.issues))
     }
 
@@ -190,5 +200,7 @@ impl StateHash for World {
         self.divisions.hash_into(h);
         self.battles.hash_into(h);
         self.research.hash_into(h);
+        self.military_factories.hash_into(h);
+        self.production.hash_into(h);
     }
 }

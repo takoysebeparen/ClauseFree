@@ -146,6 +146,18 @@ pub struct EquipmentDef {
     /// `scaled_by_reliability = { <stat> = <value> }`: stats whose "magnitude" scales with the equipment's
     /// reliability (1.19 patch notes).
     pub scaled_by_reliability: NumberList,
+    /// The deferred script blocks it writes (`can_be_produced`, ...), once each, in the order of the deferred keys.
+    /// An equipment also has those of its archetype chain ([`Equipment::effective`]; an assumption, like the other
+    /// inherited keys).
+    pub scripts: Vec<String>,
+}
+
+impl EquipmentDef {
+    /// Whether the equipment (or, once [`Equipment::effective`] resolved it, its archetype) writes the script
+    /// block `key`.
+    pub fn has_script(&self, key: &str) -> bool {
+        self.scripts.iter().any(|s| s == key)
+    }
 }
 
 /// `module_slots = ...`.
@@ -379,6 +391,11 @@ fn inherit_from_archetype(out: &mut EquipmentDef, own: &EquipmentDef, base: &Equ
     if out.default_modules.is_empty() {
         out.default_modules.clone_from(&base.default_modules);
     }
+    for script in &base.scripts {
+        if !out.scripts.contains(script) {
+            out.scripts.push(script.clone());
+        }
+    }
     for limit in &base.module_count_limits {
         if !own.module_count_limits.iter().any(|l| same_conditions(&l.matches, &limit.matches)) {
             out.module_count_limits.push(limit.clone());
@@ -463,6 +480,8 @@ pub fn parse_file(src: &Source, report: &mut Report, out: &mut Equipment) {
 fn parse_equipment(name: &str, duplicate: bool, block: &Block<'_>, ctx: &mut Ctx<'_, '_>) -> EquipmentDef {
     let mut f = Fields::new(block, S);
     let mut e = EquipmentDef { name: name.to_string(), file: ctx.src.path.clone(), duplicate, ..Default::default() };
+    e.scripts =
+        DEFERRED.iter().filter(|key| block.entries().any(|x| x.key.text == **key)).map(|k| k.to_string()).collect();
     let lists: [(&str, &mut Vec<String>); 5] = [
         ("type", &mut e.types),
         ("upgrades", &mut e.upgrades),

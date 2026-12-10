@@ -184,7 +184,9 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Ours: `Equipment::effective` follows the `archetype` chain; own values win; `parent` is not followed for stats.
   **Guesses:** `is_archetype` and `is_buildable` are never inherited (base-game archetypes are all unbuildable while
   their variants are buildable); list attributes (`type`, `upgrades`, `resources`) are replaced as a whole, not
-  merged. All 342 equipment entries of the real installation resolve.
+  merged. All 342 equipment entries of the real installation resolve. The deferred script blocks
+  (`can_be_produced`, `can_be_lend_leased`, ...) are recorded by name (`EquipmentDef::scripts`) and inherited from
+  the archetype chain like the other keys (**guess**), so production knows a `can_be_produced` trigger exists.
 - Copies made by duplicate archetypes: a duplicate archetype (`light_tank_aa_chassis`, archetype
   `light_tank_chassis`) also copies every equipment of its archetype. The copy of `light_tank_chassis_1` is named
   `light_tank_aa_chassis_1`: the comment in `x_tank_chassis.txt` says "For each duplicated equipment type (excluding
@@ -1354,6 +1356,40 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   ahead), with and without a research bonus; days saved by an idle slot; what happens to progress when a slot
   changes.
 - Test: `crates/sim/src/research.rs`, `crates/sim/tests/research.rs` (game data), `crates/sim/tests/slice.rs`
+
+### Production
+- Status: wiki-only (first version 2026-12-10, not yet measured by an oracle)
+- Source: defines `NProduction.BASE_FACTORY_SPEED_MIL = 3.5`, `POWERED_FACTORY_SPEED_MIL = 4.5`,
+  `BASE_FACTORY_START_EFFICIENCY_FACTOR = 10` and `BASE_FACTORY_MAX_EFFICIENCY_FACTOR = 50` ("expressed in %"),
+  `BASE_FACTORY_EFFICIENCY_GAIN = 1`, `BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR = 0.1`,
+  `EFFICIENCY_LOSS_PER_UNUSED_DAY = 1` ("efficiency is tracked per factory slot in the production line"),
+  `MAX_MIL_FACTORIES_PER_LINE = 150`; buildings with `military_production = 1` (`arms_factory`); the equipment
+  files and `common/units/equipment/_documentation.md` (land, naval and air `type`s, `max_military_factories`,
+  `can_be_produced`); state history `buildings`; wiki "Production" (read 2026-12-10) as hypotheses.
+- Ours (`sim::production`): each day a used military factory adds `BASE_FACTORY_SPEED_MIL × efficiency` of
+  production cost to its line, and a unit goes to the stockpile for each `build_cost_ic` reached. Efficiency is kept
+  per factory slot, starts at the base and grows by `0.001 × cap² / current` (wiki) up to the cap. Lines take the
+  country's factories in their order, each at most `MAX_MIL_FACTORIES_PER_LINE` or the equipment's
+  `max_military_factories`. Equipment can be produced if it is not an archetype, not `is_buildable = no`, has a
+  positive cost, no module slots, no `can_be_produced` trigger, only land, air or `train` types (the wiki says
+  military factories make railway equipment), and a technology the country knows enables it without a condition.
+  States start with the undated levels of their military factory buildings (Brandenburg 5); our count gives
+  Germany 28 and Poland 11 at the start.
+- **Guesses:** the wiki's `0.001` is `BASE_FACTORY_EFFICIENCY_GAIN × BASE_FACTORY_EFFICIENCY_BALANCE_FACTOR / 100`;
+  a day's output uses the efficiency before that day's growth; `EFFICIENCY_LOSS_PER_UNUSED_DAY` is in percentage
+  points and an unused slot does not fall below the base; a country uses the factories of the states it owns and
+  controls (none of an occupied one); production cost left over carries to the next unit; removing a line loses
+  its progress; the order research, then production, within a day.
+- Not modelled yet: energy (when a factory is "powered" and runs at `POWERED_FACTORY_SPEED_MIL`: the defines
+  `BASE_COUNTRY_ENERGY_PRODUCTION`, `RESOURCE_TO_ENERGY_COEFFICIENT`, `BASE_ENERGY_COST`,
+  `ENERGY_SCALING_COST_BY_FACTORY_COUNT` and `ENERGY_COST_CAP` exist but no source says how they combine, so every
+  factory runs at the base speed); factory output and efficiency modifiers; strategic resources
+  (`PRODUCTION_RESOURCE_LACK_PENALTY`); consumer goods and civilian factories; licences; conversion; changing a
+  line's equipment (`BASE_FACTORY_EFFICIENCY_*_CHANGE_FACTOR`); designs (tanks, planes, ships), dockyards, railway
+  guns; starting stockpiles; equipment reaching divisions; buildings inside an `allowed` trigger.
+- **To measure (oracle):** the production screen at the start (military factories of a country, a line's daily
+  output and efficiency after a few days, whether 1936 factories are powered), and units produced over a month.
+- Test: `crates/sim/src/production.rs`, `crates/sim/tests/production.rs` (game data), `crates/sim/tests/slice.rs`
 
 ### Map rendering
 - Status: facts from shipped shader files (read for facts only, see `CONTRIBUTING.md`) and data files; guesses

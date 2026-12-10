@@ -35,7 +35,10 @@ recorded in `CANON.md`.
    7. production and research (step 2 of "Current priority" in `ROADMAP.md`), then the minimal interface and the
       benchmark. **Research: first version 2026-12-10, not yet measured** (`sim::research`, command `Research`, daily
       system): slots from history, days from `BASE_TECH_COST × research_cost` with the ahead-of-time penalty, saved
-      days, prerequisites. CANON: "Research". Production is next.
+      days, prerequisites. CANON: "Research". **Production: first version 2026-12-10, not yet measured**
+      (`sim::production`, commands `AddProductionLine`, `SetLineFactories`, `RemoveProductionLine`, daily system):
+      military factories from state history, lines in order, efficiency per factory, units to a stockpile.
+      CANON: "Production".
 
 ## How to see it
 
@@ -65,6 +68,9 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
 - Research: no research bonuses of any kind; technologies with an `allow` trigger cannot be chosen; a finished
   technology does not yet change units, equipment or modifiers; the numbers are from defines and the wiki, not
   measured.
+- Production: every factory at the unpowered speed (the energy rules are unknown); no modifiers, resources,
+  consumer goods or civilian factories; no designs, so tanks, planes and ships cannot be produced; produced
+  equipment stays in the stockpile and does not refill divisions.
 - Wars have no goals, sides or peace; any command issuer may order any division.
 - The political map still colours states by their starting controller.
 - Speed of the code itself: finding the divisions in a province scans every division (fine for 1378; an index by

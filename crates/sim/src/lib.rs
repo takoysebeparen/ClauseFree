@@ -32,6 +32,7 @@ pub mod land_combat;
 pub mod movement;
 pub mod organisation;
 pub mod parallel;
+pub mod production;
 pub mod research;
 pub mod rng;
 pub mod rules;
@@ -63,13 +64,15 @@ pub trait System: Send + Sync {
 }
 
 /// The systems of the playable slice, in the order they run each hour: movement (which opens battles), land combat,
-/// then organisation regain; once a day research. The order is our choice; the original's is unmeasured.
+/// then organisation regain; once a day research, then production (so a technology finished that day can be
+/// produced the next). The order is our choice; the original's is unmeasured.
 pub fn slice_systems() -> Vec<Box<dyn System>> {
     vec![
         Box::new(movement::Marching),
         Box::new(battle::LandCombat),
         Box::new(organisation::OrgRegain),
         Box::new(research::Researching),
+        Box::new(production::Producing),
     ]
 }
 
@@ -268,6 +271,43 @@ fn apply(world: &mut World, rules: &Rules, kind: &CommandKind) -> Outcome {
                 }
             }
             c.assign(r, *slot, tech.as_deref(), now);
+            Outcome::Applied
+        }
+        CommandKind::AddProductionLine { country, equipment, factories } => {
+            let Some(p) = rules.production.as_ref() else {
+                return Outcome::Rejected(Rejection::NoProduction);
+            };
+            let known = |t: &str| world.research.get(country).is_some_and(|r| r.known.contains(t));
+            if let Err(why) = production::CountryProduction::can_produce(p, &known, equipment) {
+                return Outcome::Rejected(Rejection::CannotProduce { equipment: equipment.clone(), why });
+            }
+            let Some(c) = world.production.get_mut(country) else {
+                return Outcome::Rejected(Rejection::UnknownCountry(*country));
+            };
+            c.lines.push(production::Line::new(p, equipment, *factories));
+            Outcome::Applied
+        }
+        CommandKind::SetLineFactories { country, line, factories } => {
+            let Some(p) = rules.production.as_ref() else {
+                return Outcome::Rejected(Rejection::NoProduction);
+            };
+            let Some(c) = world.production.get_mut(country) else {
+                return Outcome::Rejected(Rejection::UnknownCountry(*country));
+            };
+            let Some(l) = c.lines.get_mut(*line) else {
+                return Outcome::Rejected(Rejection::UnknownLine { country: *country, line: *line });
+            };
+            l.set_factories(p, *factories);
+            Outcome::Applied
+        }
+        CommandKind::RemoveProductionLine { country, line } => {
+            let Some(c) = world.production.get_mut(country) else {
+                return Outcome::Rejected(Rejection::UnknownCountry(*country));
+            };
+            if *line >= c.lines.len() {
+                return Outcome::Rejected(Rejection::UnknownLine { country: *country, line: *line });
+            }
+            c.lines.remove(*line);
             Outcome::Applied
         }
     }
