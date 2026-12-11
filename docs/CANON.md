@@ -495,6 +495,97 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - **Guess:** `#` starts a comment, as in script files.
 - Test: `crates/data/tests/map_and_military.rs` (`railways_and_supply_nodes`)
 
+### State supply
+- Status: **measured** 2026-12-11 (oracle O10, game rev `0fd124c5`, 8 states, every line reproduced by
+  `crates/sim/tests/supply_real.rs`); implemented in `sim::supply` (stage 1, availability only)
+- What the supply map mode tooltip shows for a province: "Supply from the region" = infrastructure + population +
+  base value + victory points, and "Supply from hubs".
+- **Infrastructure:** `NSupply.INFRA_TO_SUPPLY` (0.3) × infrastructure level (Hannover 4 → 1.20, Königsberg 3 → 0.90,
+  Sichuan 2 → 0.60, Iceland 1 → 0.30).
+- **Population:** `NSupply.AVAILABLE_MANPOWER_STATE_SUPPLY` (0.18, "factor for state supply from max manpower
+  (population)") per million of the state's `manpower`, linear (the wiki's slide from 0.3 to 0.18 per million is not
+  what this build does): Hannover (2 438 286) 0.43, Franken (2 508 159) 0.45, Königsberg (2 140 234) 0.38, Rhineland
+  (6 144 743) 1.10, Chongqing (31 777 980) 5.72, Iceland (115 870) 0.02. The game's screens cut digits (they do not
+  round) and every pair fits that. A second define, `NON_CORE_MANPOWER_STATE_SUPPLY` (0.2, "when controlled by an
+  occupier"), is used when the controller is not the owner: **guess**, not measured.
+- **Base value:** the state's `local_supplies` × `SUPPLY_BASE_MULT` (0.2): Pommern 3.0 → 0.60, WestPrussen 7.0 → 1.40
+  (a line "Base value" in the tooltip; states with 0 show none).
+- **Victory points:** **per victory point province** `VP_TO_SUPPLY_BASE` (0.2) + `VP_TO_SUPPLY_BONUS_CONVERSION`
+  (0.05) × its victory points, summed over the state's VP provinces: 1 → 0.25, 2 → 0.30, 5 → 0.45, 10 → 0.70,
+  20 → 1.20 (Hannover 10+5+2+1 → 1.70). The wiki says 0.2 once per state plus 0.05 × the state's total points; that
+  does not fit (Franken 10+2+2 points → 1.30, not 0.2 + 0.7).
+- The line "Total" is the sum shown rounded to one decimal (Hannover 1.20 + 0.4389 + 1.70 = 3.34, shown 3.30; the
+  province's "remaining supply" 13.96 = 10.62 hubs + 3.34 uses the exact sum).
+- **Division demand:** the sum of the battalions' `supply_consumption` times a country factor. Germany's tooltip
+  showed 0.90 for a motorised infantry division (stats 0.785) and 4.17 for three armoured divisions (3 × 1.21): both
+  are × 1.15, and Germany's history sets `GER_military_supply_consumption_factor = 0.15` (a script variable behind a
+  modifier; the script layer does not read it yet, so ours is the bare sum). The two `SUPPLY_NEED_FACTOR` defines
+  are the air force's (0.28) and navy's (1).
+- Division start: `army_current_supply_ratio=72` and `max_supply` 108 / 156 in the start save (hours of stored supply;
+  `SUPPLY_GRACE` is 72). Not modelled: ours has no stored supply.
+- Hub tooltip lines seen: "Level of railway network 2/3, Königsberg — Königsberg, throughput 20 / 25, limited by
+  railway level" (15 + 5 per level: `RAILWAY_BASE_FLOW` 10 + `RAILWAY_FLOW_PER_LEVEL` 5, level 1 is 15); the throughput
+  cap is not modelled.
+- **Implemented (`sim::supply`, stage 1):** state supply as above for the divisions of the state's controller (plus the
+  victory provinces the country holds), shared evenly by its divisions in the state; hub supply (next section); a
+  division's **supplied fraction** `min(1, (state share + hub share) / demand)` each hour in `World::supply`. Nothing
+  reads the fraction yet: no penalties to speed, organisation, attack or defence (their maxima are `OUT_OF_SUPPLY_*`,
+  `SUPPLY_ORG_MAX_CAP`, `COMBAT_SUPPLY_LACK_*`; how they scale with the fraction is unmeasured).
+- **Guesses:** an occupier's population factor; the capital province is the capital state's province with the most
+  victory points; state supply goes to the controller's divisions only, no split of a contested state; surplus supply is
+  not passed to other divisions; hub tables are recomputed once a day (the original does it continuously); static
+  infrastructure and manpower (no building changes, no damage).
+- **Known gap for the effects step:** overseas and allied divisions fall short at the start (e.g. 37 of 57 Japanese,
+  21 of 43 Italian divisions; Germany none), because naval supply, allied supply sharing and rivers as railways
+  are not modelled. Do not turn the fraction into penalties before those exist.
+
+### Supply hub flow (partial)
+- Status: **approximation** (first version in `sim::supply`, 2026-12-11); 18 samples (`oracle/data/o11_hub_samples.tsv`),
+  two capitals (Berlin, Reykjavik), formula not pinned. `crates/sim/tests/supply_real.rs` (`hub_flow_o11`) keeps our
+  capital flow within 0.2 of every sample (worst 0.18).
+- **Implemented as:** the hub gives `START` in its own province, entering the i-th province costs
+  `(start_penalty + added_penalty × (i - 1)) × (1 - SUPPLY_FLOW_DROP_REDUCTION_AT_MAX_INFRA × infrastructure / maximum)
+  × (1 + terrain supply_flow_penalty_factor)` with the infrastructure of the state the flow leaves, the cheapest
+  path counts, a flow under `SUPPLY_FLOW_REDUCTION_THRESHOLD` (0.1) is dropped. Capital: `START` = 5.0 + 5 × 0.34 =
+  6.70, penalties 0.5 and 1.2. Node: `START` = 2.8 + 0.34 × the weakest railway link to the capital, penalties 0.5 and
+  0.7. Checked on the tooltips: Stettin 3.82 in its own province (level 3); Dresden's hills neighbour 573 shows 3.45, ours 3.40; our
+  railway levels agree with the tooltips (Stettin, Dresden, Magdeburg, Zelov 3, Rostock 2). The sum over hubs reaches
+  Berlin's neighbourhood within 0.7 of the tooltips' totals (375: ours 12.61, game 11.95; Greifswald 7.00, 7.03).
+- **Guesses, all in the code's header:** the capital's and a node's `START` formulas (the capital's fits two countries,
+  a node's three nodes); terrain as a multiplier (the defines' logistic distance curve is not used: it is not
+  identifiable from 18 samples); rivers neither slow flow (`SUPPLY_FLOW_PENALTY_CROSSING_RIVERS`) nor carry a railway
+  (`RIVER_RAILWAY_LEVEL`); flow only through provinces the hub's country controls (no allies); a node counts only
+  while railway links controlled provinces to the capital (no conversion cooldown `RAILWAY_CONVERSION_COOLDOWN`); no
+  railway throughput limit; no weather, motorisation, damage, air or naval supply.
+- Cost (`example bench`, idle January 1936, 1204 divisions): the daily hub tables take about 22 ms, the hourly
+  fractions about 1.4 ms; the mean is 2.4 ms an hour against the original's 6 ms for `SUPPLY` (not like for like).
+- The tooltip with Ctrl held lists, per province, how much each hub gives ("6.18 from Berlin"), up to six hubs; a hub
+  that gives about nothing is not listed (Berlin is absent 4 steps out).
+- **The capital hub gives 6.70 in its own province in both countries**, though their factory counts differ widely
+  (so the factory formula of `NSupply` is the node's capacity, not this number). 6.70 = `CAPITAL_INITIAL_SUPPLY_FLOW`
+  (5.0) + 5 × `NODE_FLOW_BONUS_PER_RAIL_LEVEL` (0.34) is a guess that fits; Reykjavik has no railway at all.
+- It falls with each province: Reykjavik (mountain, infra 1) 6.70, 6.21 / 6.02, 4.36, 1.42; Berlin (infra 3 to 4)
+  6.70, 6.18 to 6.33, 4.89 to 5.00, 2.50 to 2.69, then nothing. The drop per step (0.49, 1.85, 2.94 at Reykjavik)
+  is close to `CAPITAL_STARTING_PENALTY_PER_PROVINCE` 0.5 + `CAPITAL_ADDED_PENALTY_PER_PROVINCE` 1.2 per step already
+  taken (0.5, 1.7, 2.9): **a guess, not proven**.
+- Reykjavik's two first-step provinces differ by 0.19 (6.21 and 6.02) with the same terrain and infrastructure:
+  fits `SUPPLY_FLOW_PENALTY_CROSSING_RIVERS` (0.20) for a river between two provinces. Not checked against
+  `rivers.bmp`.
+- Berlin's forest provinces on a level 3 railway give more at step 1 (6.33) than a plains province on level 2 (6.18),
+  although forest has a flow penalty (0.08) and plains none: the railway level or infrastructure must enter. Open.
+- **Fit** (`crates/sim/examples/hubfit.rs`: cheapest path over our province graph, step i costs
+  `(a + b(i-1)) × (1 - c × infra/5)` plus a terrain term, coordinate descent on the 18 samples; run 2026-12-11):
+  - The infrastructure that counts is that of the state the flow **leaves** (wiki, and the fit improves from SSE
+    0.19 to 0.074 when it is used instead of the destination's).
+  - Free fit: a 0.60 to 0.65, b 1.33, c 0.37 to 0.38, largest error 0.15 of 6.70 (2 %). With the defines' own values
+    (a 0.5, b 1.2, c 0.3) and terrain `supply_flow_penalty_factor` added as a multiplier the error is 0.1 on average
+    (SSE 0.16): the structure is right, the numbers are not pinned.
+  - The terrain weight comes out negative or zero in every form (additive, multiplicative, scaled by the logistic
+    curve of the defines, with and without its 0.25 floor), and the railway weight is zero: **18 samples cannot
+    separate terrain, rivers and railways.** Treat the fit as a first approximation, not as canon.
+- Next: samples that isolate one thing at a time (a river edge, a hills or marsh province, a province on a level 5
+  line), read with the pointer exactly on the centre; `rivers.bmp` edges for the river term; a node hub (flow 2.8).
+
 ### Ideologies
 - Status: files load completely; effects unmeasured
 - Source: `common/ideologies/00_ideologies.txt` (4 ideologies; its comments explain `can_be_randomly_selected`,

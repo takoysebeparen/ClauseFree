@@ -884,3 +884,34 @@ autopilot did every step with its check and never corrected its count; the eight
 (no hour lost); 97 autosaves for 97 months; nine January profiles. The cut lost the `gamestate_timer` file, the timer
 rows from 2 January 1944 on and the last sample (NUL bytes at the end of the two CSV files). Results:
 `docs/PROFILING.md`, "P1b".
+
+### O10: state supply and division supply use (milestone M8)
+
+Question: how much supply a state gives (the wiki's formulas conflict with each other), and what a division asks
+for. Method: supply map mode (F4) tooltips of provinces, read from screenshots.
+
+**Done 2026-12-11** (game 1.20.1, rev `0fd124c5`, all DLC, new 1936 game as Germany, paused, `m1_window.ps1`
+alone; `settings.txt` copied before and restored after, compared equal; the `savegame` of the start was moved to
+the Recycle Bin). Plain-text save (`save_as_binary=no`) of the start: every division has
+`army_current_supply_ratio=72` and `max_supply` 108 (974 divisions), 156 (242) or 72 (2); the save holds no state
+supply, only these and `supply_node` / `rail_way` buildings. Results: `docs/CANON.md`, "State supply".
+
+- The tooltip shows supply of the player's own country and its allies only: provinces of other countries give just the
+  "Ctrl + Alt + click" hint. Console `tag <TAG>` then `goto_province <id>` and a mouse move onto the province gets
+  around that (Iceland, Sichuan).
+- The tooltip also lists a "Base value" line for states with `local_supplies` (Pommern 0.60, WestPrussen 1.40 = 3.0 and 7.0 × `SUPPLY_BASE_MULT`).
+- Pitfall: **`corner_scrolling=yes` scrolls the camera away while the pointer sits in a corner.** Park the pointer at
+  the centre of the window (the tooltip is wanted anyway). `goto_province` needs about 8 s before the shot.
+- Shots in `target/o10/` (not committed).
+
+### O11: supply from one hub (milestone M8), first run
+
+**Done 2026-12-11**, same game and start as O10, `m1_window.ps1` alone. Hold Ctrl (`hold 0x1D <ms>` started in the
+background, shot taken while it runs) to get "N from province <hub>" lines. Province by `goto_province <id>` with
+the pointer on the screen centre; `crop` of the tooltip only. Samples: `oracle/data/o11_hub_samples.tsv`; analysis
+in `docs/CANON.md`, "Supply hub flow (partial)"; helper `crates/sim/examples/neighbours.rs` (steps from a hub).
+
+Pitfalls: at the far zoom the icons of buildings and stacks lie under the screen centre and take the pointer (about
+40% of the shots had no tooltip); zooming in with `wheel 14` and moving the pointer a little aside helps, but then
+the province under the pointer is no longer certain (two shots gave identical numbers). Berlin's own province can
+only be read that way. `goto_province` needs 8 to 10 s.

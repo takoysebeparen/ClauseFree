@@ -1,0 +1,25 @@
+# O11: supply from ONE hub in one province, read from the supply map mode tooltip with Ctrl held ("N from province <hub>").
+# Game 1.20.1 rev 0fd124c5, 1 January 1936 12:00, paused. Values are cut to two digits by the game's screens.
+# steps = provinces from the hub in our movement network (breadth first); terrain = province terrain (definition.csv);
+# infra = infrastructure level of the province's state; rail = "Level of railway network" line when the tooltip had one.
+# Identity of a province: `goto_province <id>` and the pointer on the screen centre. `*` = pointer a little off the
+# centre (province named in the tooltip, not otherwise checked).
+hub	hub_province	province	steps	terrain	infra	rail	value
+Berlin	6521	6521	0	urban	4	3	6.70
+Berlin	6521	375	1	plains	4	2	6.18
+Berlin	6521	11444	1	forest	4	3	6.33
+Berlin	6521	11505	1	forest	4	3	6.33
+Berlin	6521	3499*	1	forest	4	-	6.33
+Berlin	6521	3312	2	plains	3	3	5.00
+Berlin	6521	3258	2	forest	3	-	5.00
+Berlin	6521	11219	2	plains	4	2	4.89
+Berlin	6521	3340	3	plains	3	2	2.50
+Berlin	6521	6487	3	plains	4	3	2.54
+Berlin	6521	9238	3	forest	4	1	2.53
+Berlin	6521	11415	3	forest	4	-	2.69
+Reykjavik	12674	12674	0	mountain	1	-	6.70
+Reykjavik	12674	4861	1	mountain	1	-	6.21
+Reykjavik	12674	13268	1	mountain	1	-	6.02
+Reykjavik	12674	12689	2	mountain	1	-	4.36
+Reykjavik	12674	13266	2	mountain	1	-	4.36
+Reykjavik	12674	13267	3	mountain	1	-	1.42
