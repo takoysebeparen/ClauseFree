@@ -195,6 +195,34 @@ on units and supply is meant to be split into independent parts instead of sitti
 separate from the simulation. Whether units and supply split well is open until our own versions exist and are
 measured on the same scenario (`docs/ROADMAP.md`: a long-span benchmark recording tick time against date).
 
+## Ours: the same January (2026-12-11)
+
+Setup: the same machine (AMD Ryzen 5 3600, Windows 11), installed game `0fd124c5` with all DLC as data, ClauseFree at
+commit `11a445c` plus `crates/sim/examples/bench.rs`, release build; headless (no window). The 1936 start with the
+slice's systems (movement, land combat, organisation, research, production) run hour by hour from 1 January 12:00
+to 31 January 04:00 (712 hours, as P1a), each hour timed with the wall clock of the process. Three runs of each
+scenario gave the same state hashes and times within 2%:
+
+| Scenario | Mean per hour | Median | 99% | Max | Per day | Month |
+|---|---|---|---|---|---|---|
+| `idle` (nobody orders anything, as P1a) | 0.157 ms | 0.145 ms | 0.28 ms | 0.43 ms | 3.8 ms | 0.11 s |
+| `war` (Germany attacks Poland with its 6 divisions on the border) | 0.176 ms | 0.164 ms | 0.30 ms | 0.36 ms | 4.2 ms | 0.13 s |
+| `march` (902 divisions sent across their countries at once, up to 794 moving) | 0.388 ms | 0.165 ms | 3.9 ms | 34 ms | 9.3 ms | 0.28 s |
+
+The 34 ms hour of `march` is the hour the 902 orders find their paths.
+
+What this does and does not say:
+
+- The original's simulation tick in the same month was 21.1 ms an hour (P1a, `FULL_TICK`); ours is 0.16 ms. **This is
+  not a like-for-like result.** We model a small part of the game: no supply (29% of the original's tick), no country
+  updates (27%), no AI (13%), no air, navy or weather, no politics or events; the original's units part (`UNITS`,
+  12%) is the nearest to what we run, 2.5 ms an hour against our 0.16. Nothing here shows that ClauseFree will be
+  faster once those systems exist; it shows only that what exists costs little.
+- The original's AI moves divisions all month; ours has no AI, so `idle` moves nothing. `march` is our own stress
+  case, not a measurement of the original.
+- The window (`clausefree`) adds drawing and, at each conquest, about 1.2 s to repaint the map (not in these numbers).
+- Run: `cargo run --release -p sim --example bench -- idle|war|march [hours]`.
+
 ## Next
 
 - 1944 to 1946 were not measured (power cut). A second run would also show how much two AI histories differ.

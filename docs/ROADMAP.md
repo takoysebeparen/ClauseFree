@@ -25,7 +25,7 @@ Speed is never claimed before it is measured. That is why M4.5 exists.
 | M6 | Map parity | Map rendering visually matches the original at all zoom levels. **(paused 2026-12-06 at "good enough for the slice", see "Current priority": plan in `docs/M6_MAP.md`; steps 1–2 done: crate `map`, flat political map in a window; step 4
 done: crate `dds`; step 5 first version: terrain view; step 6 border lines, strait crossings and the demilitarised pulse done; the remaining polish is listed there under "Deferred")** |
 | M7 | UI from data | `.gui`/`.gfx` interpreter drives the real interface; hand-written windows removed. |
-| M8 | Playable slice | A 1936 start where the player can move units, fight, produce and research, faster than the original on the same machine. **(in progress, plan in `docs/M8_SLICE.md`: combat wired into the world and first movement done 2026-12-07, not yet measured)** |
+| M8 | Playable slice | A 1936 start where the player can move units, fight, produce and research, faster than the original on the same machine. **(in progress, plan in `docs/M8_SLICE.md`: combat, movement (O5), research and production (O8), occupation (O9) measured; first interface and benchmark 2026-12-11)** |
 | M9 | Saves & multiplayer | Command-log replays, snapshots, deterministic lockstep. |
 | M10 | Mods | Load order, `replace_path`, popular mods start. |
 
@@ -39,8 +39,11 @@ done: crate `dds`; step 5 first version: terrain view; step 6 border lines, stra
    Movement: first version done 2026-12-07, measured by oracle O5 on 2026-12-10. Research and production: first
    versions 2026-12-10, core measured by oracle O8.
 3. Only the parts of M5 (script) the slice needs.
-4. A minimal interface (not M7).
+4. A minimal interface (not M7). First version 2026-12-11: the game runs in the window, with orders, research
+   and production panels (`docs/M8_SLICE.md`, "How to see it").
 5. The benchmark: the same scenario over a long span of in-game time, ours against the original on the same machine.
+   First run 2026-12-11 (`docs/PROFILING.md`, "Ours: the same January"): January 1936 in 0.16 ms an hour against the
+   original's 21.1, but with a small part of the game modelled, so not yet a like-for-like comparison.
 
 Visual polish (the rest of M6, see `docs/M6_MAP.md`, "Deferred") resumes once the skeleton plays. Known differences
 stay recorded; nothing is invented to save time.

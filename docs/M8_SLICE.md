@@ -46,7 +46,9 @@ recorded in `CANON.md`.
       (145 lines; the game's count per country is matched once the 24 land and air designs we skip are counted),
       with one production day at the start; state owners now also come from the `if` chains and `1936.1.1` blocks
       of the state histories (all 1081 equal the save's), and only countries that own a state get an army: 1204
-      divisions (the save has 1218), no more armies for the 26 countries to be released.
+      divisions (the save has 1218), no more armies for the 26 countries to be released. **Minimal interface:
+      2026-12-11** (see "How to see it"). **Benchmark: first run 2026-12-11** (`docs/PROFILING.md`, "Ours: the same
+      January"): 0.16 ms a game hour against the original's 21.1 ms, not like for like (no supply, AI, countries).
 
 ## How to see it
 
