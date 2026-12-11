@@ -337,6 +337,7 @@ fn run_window(options: Options, view: MapView, state: MapState, play: play::Play
                 play::orders,
                 play::follow_control,
                 play::draw_markers,
+                play::draw_battles,
                 play::show_status,
                 panels::draw,
                 quit_on_escape,

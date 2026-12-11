@@ -61,11 +61,13 @@ Space pauses or runs (the game starts paused), 1 to 5 set the speed (1, 4, 12, 4
 choice), the date is in the window title. Divisions are small squares in their country's colour, one per country and
 province. A left click on a province selects your divisions in it (white), a right click sends them to the province
 under the cursor, and Ctrl with a right click declares war on that province's controller. Occupied provinces take
-the occupier's colour (checked with a screenshot); the border lines stay those of the start. R opens the research
+the occupier's colour and the country border lines follow (both checked with screenshots before and after a German
+attack; repainting the whole map takes about 1.2 s, so the game pauses for that long at each conquest). A red square
+under the markers shows each battle, and the window title counts battles and yours. R opens the research
 panel (click a slot, then a technology; "stop" empties a slot; about how many days at today's rate) and P the
 production panel (lines with "+ factory", "- factory", "close line", and new lines of one factory for any equipment
 the known technologies enable); `--panel research|production` opens one at the start. Orders run at the next game
-hour, so while paused the panels show the old state. No battle display, no AI: other countries do not move.
+hour, so while paused the panels show the old state. No battle details yet, no AI: other countries do not move.
 
 The headless example declares a war and lets one division attack its neighbour, printing the battle day by day:
 

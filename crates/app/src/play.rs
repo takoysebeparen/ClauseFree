@@ -4,7 +4,7 @@
 //!
 //! Everything here is our own interface, not a copy of the original's: the speeds (in game hours per second), the
 //! markers (one square per country and province, in the country's colour, white when selected) and the controls.
-//! The border lines keep the start's countries (redrawing them is later work).
+//! When province control changes, the colours and the country border lines are repainted for the whole map.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +17,7 @@ use sim::Simulation;
 use sim::army::DivisionId;
 use sim::command::{Command, CommandKind, Issuer};
 
-use crate::map_material::{MapMaterial, Sampling, r8_raster, rgba_raster};
+use crate::map_material::{MapMaterial, Sampling, grid_buffers, r8_raster, rgba_raster};
 use crate::view;
 use crate::{MapHandle, MapView};
 
@@ -108,8 +108,18 @@ pub fn show_status(play: Res<Play>, mut window: Single<&mut Window, With<Primary
     let date = world.time.to_date();
     let player = play.player.map_or("watching".to_string(), |t| t.to_string());
     let state = if play.paused { "paused" } else { "running" };
+    let battles = world.battles.len();
+    let ours = play.player.map_or(0, |p| {
+        world
+            .battles
+            .values()
+            .filter(|b| {
+                b.attackers.iter().chain(&b.defenders).any(|d| world.divisions.get(d).is_some_and(|d| d.owner == p))
+            })
+            .count()
+    });
     let title = format!(
-        "ClauseFree - {:02}:00 {} {} {} - speed {} {state} - {player}, {} selected",
+        "ClauseFree - {:02}:00 {} {} {} - speed {} {state} - {player}, {} selected - {battles} battles ({ours} yours)",
         date.hour,
         date.day,
         month_name(date.month),
@@ -287,6 +297,7 @@ pub fn follow_control(
     handle: Option<Res<MapHandle>>,
     mut materials: ResMut<Assets<MapMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    mut buffers: ResMut<Assets<bevy::render::storage::ShaderBuffer>>,
 ) {
     if play.sim.world().province_control == play.painted_control {
         return;
@@ -296,6 +307,10 @@ pub fn follow_control(
     let Some(material) = materials.get(&handle.0) else { return };
     let (political_image, owner_image, depth_image) =
         (material.political.clone(), material.owner.clone(), material.depth.clone());
+    let buffer_handles = [material.segments.clone(), material.cell_offsets.clone(), material.cell_entries.clone()];
+    // Lines are drawn only when they could be loaded at the start (`MapParams::set_borders`).
+    let has_lines = material.params.lines.z > 0.5;
+    let started = std::time::Instant::now();
     let layout = render::PoliticalLayout::build(&play.db, play.sim.world());
     let political = render::paint(&play.map, &layout, &play.db, &render::PoliticalStyle::default());
     if let Some(mut image) = images.get_mut(&political_image) {
@@ -311,6 +326,67 @@ pub fn follow_control(
             *image = r8_raster(&layers.depth, Sampling::map(true));
         }
     }
-    // Touch the material so that its bind group is rebuilt with the new images.
-    let _ = materials.get_mut(&handle.0);
+    // The border lines between countries follow the new controllers too.
+    let mut grid = None;
+    if has_lines && let Ok(style) = render::borders::BorderStyle::from_defines(&play.db.defines) {
+        let rules = render::borders::BorderRules::from_database(&play.db);
+        let lines = render::borders::lines(&play.map, &layout, &rules);
+        let g = render::borders::SegmentGrid::build(&lines, (play.map.width(), play.map.height()));
+        for (handle, buffer) in buffer_handles.iter().zip(grid_buffers(Some(&g))) {
+            if let Some(mut b) = buffers.get_mut(handle) {
+                *b = buffer;
+            }
+        }
+        grid = Some((style, g));
+    }
+    eprintln!("map repainted for new province control in {:.2} s", started.elapsed().as_secs_f32());
+    // Touch the material so that its bind group is rebuilt with the new images and buffers.
+    if let Some(mut material) = materials.get_mut(&handle.0)
+        && let Some((style, g)) = &grid
+    {
+        material.params.set_borders(style, g);
+    } else {
+        let _ = materials.get_mut(&handle.0);
+    }
+}
+
+/// A battle marker: a red square under the division markers of a province where a battle is fought.
+#[derive(Component)]
+pub struct BattleMarker {
+    base: Vec2,
+}
+
+/// Draws the battles (provinces being attacked) and keeps their markers a fixed size on screen.
+pub fn draw_battles(
+    mut commands: Commands,
+    play: Res<Play>,
+    view_size: Res<MapView>,
+    markers: Query<Entity, With<BattleMarker>>,
+    mut sprites: Query<(&BattleMarker, &mut Transform), Without<Camera2d>>,
+    camera: Single<&Projection, With<Camera2d>>,
+    mut drawn: Local<Vec<ProvinceId>>,
+) {
+    let Projection::Orthographic(ortho) = *camera else { return };
+    let size = MARKER_PIXELS * 2.2 * ortho.scale;
+    let now: Vec<ProvinceId> = play.sim.world().battles.keys().copied().collect();
+    if now != *drawn {
+        for e in &markers {
+            commands.entity(e).despawn();
+        }
+        for province in &now {
+            let Some(node) = play.sim.rules().network.nodes.get(province) else { continue };
+            let (x, y) = view::pixel_to_world(node.centre.0 as f32, node.centre.1 as f32, view_size.size);
+            let base = Vec2::new(x, y);
+            commands.spawn((
+                BattleMarker { base },
+                Sprite::from_color(Color::srgb(0.85, 0.1, 0.1), Vec2::ONE),
+                Transform::from_xyz(base.x, base.y, 0.5).with_scale(Vec3::new(size, size, 1.0)),
+            ));
+        }
+        *drawn = now;
+    } else {
+        for (marker, mut t) in &mut sprites {
+            *t = Transform::from_xyz(marker.base.x, marker.base.y, 0.5).with_scale(Vec3::new(size, size, 1.0));
+        }
+    }
 }
