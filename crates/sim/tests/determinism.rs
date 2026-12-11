@@ -92,8 +92,9 @@ fn submit(sim: &mut Simulation, command: Command) {
 /// world state or the systems changes it, update it in the same commit and say why.
 /// Changed 2026-12-07: the world state gained province control, wars, templates, divisions and battles (hashed even
 /// when empty). Changed 2026-12-10: the world state gained each country's research, then the military factories
-/// and production (hashed even when empty).
-const GOLDEN_400_DAYS: u64 = 0x1e1f_ef54_21e5_ce6b;
+/// and production (hashed even when empty). Changed 2026-12-11: the world state gained the supplied fraction of
+/// each division and each country's hub supply (hashed even when empty).
+const GOLDEN_400_DAYS: u64 = 0x4298_884e_067a_712b;
 
 #[test]
 fn same_seed_same_result() {
@@ -227,8 +228,8 @@ fn parallel_run(threads: usize) -> u64 {
     .unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// The hash of [`parallel_run`]; pinned for the same reason as [`GOLDEN_400_DAYS`] (changed 2026-12-10 with it).
-const GOLDEN_PARALLEL_200_DAYS: u64 = 0xcd89_659b_e335_244f;
+/// The hash of [`parallel_run`]; pinned for the same reason as [`GOLDEN_400_DAYS`] (changed 2026-12-10 and 2026-12-11 with it).
+const GOLDEN_PARALLEL_200_DAYS: u64 = 0xeef0_d7a7_8360_a00f;
 
 /// The result does not depend on the number of threads.
 #[test]

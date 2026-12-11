@@ -95,6 +95,7 @@ fn rules() -> Rules {
         organisation: Some(organisation),
         research: Some(research_rules()),
         production: Some(production_rules()),
+        supply: None,
         network,
         territory: Default::default(),
     }

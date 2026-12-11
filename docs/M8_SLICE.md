@@ -48,7 +48,11 @@ recorded in `CANON.md`.
       of the state histories (all 1081 equal the save's), and only countries that own a state get an army: 1204
       divisions (the save has 1218), no more armies for the 26 countries to be released. **Minimal interface:
       2026-12-11** (see "How to see it"). **Benchmark: first run 2026-12-11** (`docs/PROFILING.md`, "Ours: the same
-      January"): 0.16 ms a game hour against the original's 21.1 ms, not like for like (no supply, AI, countries).
+      January"): 0.16 ms a game hour against the original's 21.1 ms, not like for like (no AI, countries). **Supply, first
+      stage: 2026-12-11** (`sim::supply`; state supply measured by O10, hub flow an approximation fitted to O11):
+      each division gets a supplied fraction, nothing uses it yet; with it the idle hour costs 2.4 ms on average
+      (daily hub tables 22 ms, hourly fractions 1.4 ms); see `docs/CANON.md`, "State supply" and "Supply hub flow
+      (partial)".
 
 ## How to see it
 
@@ -96,6 +100,9 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
 - Movement: no rivers, supply, weather, attrition, strategic redeployment, naval transport, military access or
   allies; 3 of 10 measured edges are 1 to 3 pixels of terrain off for a reason not found; one division moving at
   0.75 of its speed is unexplained.
+- Supply: availability only (supplied fraction per division, hourly); no penalty from it to speed, organisation or combat;
+  no naval, allied or air supply, rivers, weather, stored supply or railway throughput; hub flow is an approximation
+  (up to 0.2 off); overseas and allied divisions show as short of supply.
 - Organisation regain: no supply penalty or modifiers (technology, doctrine, ideas); the edges of the 25%/80% bands
   are guesses.
 - Research: no research bonuses of any kind; technologies with an `allow` trigger cannot be chosen; a finished

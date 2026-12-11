@@ -37,6 +37,7 @@ pub mod production;
 pub mod research;
 pub mod rng;
 pub mod rules;
+pub mod supply;
 pub mod time;
 pub mod world;
 
@@ -69,6 +70,8 @@ pub trait System: Send + Sync {
 /// produced the next). The order is our choice; the original's is unmeasured.
 pub fn slice_systems() -> Vec<Box<dyn System>> {
     vec![
+        Box::new(supply::HubSupply),
+        Box::new(supply::Supplying),
         Box::new(movement::Marching),
         Box::new(battle::LandCombat),
         Box::new(organisation::OrgRegain),

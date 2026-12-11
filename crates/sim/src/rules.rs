@@ -11,6 +11,7 @@ use crate::movement::{MissingDefine, MovementRules, Network, NetworkReport};
 use crate::organisation::OrgRules;
 use crate::production::ProductionRules;
 use crate::research::ResearchRules;
+use crate::supply::SupplyRules;
 
 /// Read-only inputs of the systems and commands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,8 @@ pub struct Rules {
     /// `None`: nothing is researched.
     pub research: Option<ResearchRules>,
     /// `None`: nothing is produced.
+    /// `None`: no supply is computed.
+    pub supply: Option<SupplyRules>,
     pub production: Option<ProductionRules>,
     pub network: Network,
     /// States' provinces and victory points, for occupation ([`crate::control`]).
@@ -39,6 +42,7 @@ pub struct RulesReport {
     pub movement: Option<MissingDefine>,
     pub organisation: Option<MissingDefine>,
     pub research: Option<MissingDefine>,
+    pub supply: Option<MissingDefine>,
     pub production: Option<MissingDefine>,
     pub network: NetworkReport,
 }
@@ -53,6 +57,7 @@ impl Default for Rules {
             organisation: None,
             research: None,
             production: None,
+            supply: None,
             network: Network::default(),
             territory: Territory::default(),
         }
@@ -70,6 +75,7 @@ impl Rules {
         let research = ResearchRules::from_database(db).map_err(|e| report.research = Some(e)).ok();
         let production = ProductionRules::from_database(db).map_err(|e| report.production = Some(e)).ok();
         let (network, network_report) = Network::build(db, map, terrain);
+        let supply = SupplyRules::from_database(db, &network).map_err(|e| report.supply = Some(e)).ok();
         report.network = network_report;
         let territory = Territory::from_database(db);
         (
@@ -80,6 +86,7 @@ impl Rules {
                 organisation,
                 research,
                 production,
+                supply,
                 network,
                 territory,
             },

@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use common::Fixed;
 use data::provinces::ProvinceId;
 use data::states::StateId;
 use data::{Database, Date, Tag};
@@ -67,6 +68,10 @@ pub struct World {
     pub military_factories: BTreeMap<StateId, i64>,
     /// Each country's production lines and stockpile ([`crate::production`]).
     pub production: BTreeMap<Tag, CountryProduction>,
+    /// The fraction of its supply demand each division gets (0..=1), recomputed every hour ([`crate::supply`]).
+    pub supply: BTreeMap<DivisionId, Fixed>,
+    /// The hub supply each country has in each province, recomputed every day ([`crate::supply::HubSupply`]).
+    pub hub_supply: BTreeMap<Tag, BTreeMap<ProvinceId, Fixed>>,
 }
 
 /// The key of a war between `a` and `b` in [`World::wars`].
@@ -122,6 +127,8 @@ impl World {
             research: BTreeMap::new(),
             military_factories: BTreeMap::new(),
             production: BTreeMap::new(),
+            supply: BTreeMap::new(),
+            hub_supply: BTreeMap::new(),
         }
     }
 
@@ -224,5 +231,7 @@ impl StateHash for World {
         self.research.hash_into(h);
         self.military_factories.hash_into(h);
         self.production.hash_into(h);
+        self.supply.hash_into(h);
+        self.hub_supply.hash_into(h);
     }
 }
