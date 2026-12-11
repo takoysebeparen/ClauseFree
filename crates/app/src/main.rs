@@ -1,14 +1,18 @@
-//! ClauseFree window: the map at the start date, as country colours over the terrain with border lines (as the
-//! original shows it), as bare terrain or as the flat political map (`docs/M6_MAP.md`, steps 2, 5 and 6).
+//! ClauseFree window: the map, as country colours over the terrain with border lines (as the original shows it), as
+//! bare terrain or as the flat political map (`docs/M6_MAP.md`, steps 2, 5 and 6), with the game running on it
+//! (`play`, the minimal interface of milestone M8).
 //!
 //! A developer build, not the game interface. Controls: mouse wheel zooms at the cursor, left or middle mouse button
-//! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Escape quits.
+//! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Space pauses or runs
+//! the game, 1 to 5 set its speed, and with `--play TAG` a left click selects your divisions in a province and a
+//! right click sends them (Ctrl and right click declares war on the province's controller); Escape quits.
 //! `--screenshot` and `--export` run without a person at the keyboard (see `view::USAGE`).
 //!
 //! The window draws the map with the GPU (`map_material`, `map.wgsl`); `--export` writes the CPU painters' images
 //! (`render`), which show the map at one texel per map pixel and the far camera.
 
 mod map_material;
+mod play;
 mod view;
 
 use std::path::Path;
@@ -35,6 +39,7 @@ struct Game {
     vfs: vfs::Vfs,
     map: map::ProvinceMap,
     layout: render::PoliticalLayout,
+    world: sim::World,
 }
 
 fn load_game() -> Result<Game, String> {
@@ -53,7 +58,7 @@ fn load_game() -> Result<Game, String> {
     let world = sim::World::from_database(&db, &sim::Setup::default()).map_err(|e| e.to_string())?;
     let map = map::load_province_map(&vfs, &db.provinces).map_err(|e| e.to_string())?;
     let layout = render::PoliticalLayout::build(&db, &world);
-    Ok(Game { db, vfs, map, layout })
+    Ok(Game { db, vfs, map, layout, world })
 }
 
 fn report_untextured(report: &render::terrain::TerrainReport) {
@@ -222,13 +227,21 @@ fn main() -> ExitCode {
             }
         }
     }
-    drop(game);
+    let player = match options.play.as_deref().and_then(data::Tag::parse) {
+        Some(tag) if game.world.owns_a_state(tag) => Some(tag),
+        Some(tag) => {
+            eprintln!("error: --play {tag}: no such country at the start");
+            return ExitCode::from(2);
+        }
+        None => None,
+    };
+    let play = start_play(game, player);
     let shown = if available.contains(&options.mode) { options.mode } else { MapMode::Political };
     if shown != options.mode {
         eprintln!("warning: the {} view is unavailable; showing {}", options.mode.name(), shown.name());
     }
     let pending = PendingMap { political, terrain, overlay, borders };
-    run_window(options, MapView { size, start_center }, MapState { shown, available, pending })
+    run_window(options, MapView { size, start_center }, MapState { shown, available, pending }, play)
 }
 
 /// Layers waiting to become textures at start-up.
@@ -267,7 +280,21 @@ struct LineFade(BorderStyle);
 #[derive(Component)]
 struct MapCopy;
 
-fn run_window(options: Options, view: MapView, state: MapState) -> ExitCode {
+/// The simulation of the loaded game with the slice's systems, paused at the start.
+fn start_play(game: Game, player: Option<data::Tag>) -> play::Play {
+    let terrain = map::load_indexed_layer(&game.vfs, map::MapLayer::Terrain).ok();
+    let (rules, report) = sim::Rules::from_game(&game.db, &game.map, terrain.as_ref());
+    if report.combat.is_some() || report.movement.is_some() {
+        eprintln!("warning: rules incomplete: {report:?}");
+    }
+    let mut simulation = sim::Simulation::with_rules(game.world, rules);
+    for system in sim::slice_systems() {
+        simulation.add_system(system);
+    }
+    play::Play::new(simulation, game.db, game.map, player)
+}
+
+fn run_window(options: Options, view: MapView, state: MapState, play: play::Play) -> ExitCode {
     let window = options.window.unwrap_or(view::DEFAULT_WINDOW);
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -287,10 +314,25 @@ fn run_window(options: Options, view: MapView, state: MapState) -> ExitCode {
         .insert_resource(view)
         .insert_resource(Settings(options))
         .insert_resource(state)
+        .insert_resource(play)
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            (zoom, pan, switch_mode, follow_camera_height, animate_pulse, quit_on_escape, auto_screenshot).chain(),
+            (
+                zoom,
+                pan,
+                switch_mode,
+                follow_camera_height,
+                animate_pulse,
+                play::advance,
+                play::orders,
+                play::follow_control,
+                play::draw_markers,
+                play::show_status,
+                quit_on_escape,
+                auto_screenshot,
+            )
+                .chain(),
         )
         .run();
     match exit {

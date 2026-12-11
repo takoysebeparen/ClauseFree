@@ -145,3 +145,18 @@ fn real_political_map() {
         write_png(&img, std::io::BufWriter::new(file)).expect("write png");
     }
 }
+
+/// Oracle O9: an occupied province takes its controller's colour (Albania's 3448 held by Italy), the owner's
+/// state around it keeps the owner's, and the border between them is a country border.
+#[test]
+fn an_occupied_province_takes_its_controllers_colour() {
+    let Some((db, mut world, _map)) = game() else { return };
+    let (alb, ita) = (Tag::parse("ALB").expect("ALB"), Tag::parse("ITA").expect("ITA"));
+    let (taken, kept) = (data::provinces::ProvinceId(3448), data::provinces::ProvinceId(9914));
+    world.province_control.insert(taken, ita);
+    let layout = PoliticalLayout::build(&db, &world);
+    let class = |p| layout.classes.get(&p).copied().expect("land");
+    assert!(matches!(class(taken), ProvinceClass::Land { owner: Some(t), .. } if t == ita));
+    assert!(matches!(class(kept), ProvinceClass::Land { owner: Some(t), .. } if t == alb));
+    assert_eq!(PoliticalLayout::border(class(taken), class(kept)), Some(render::BorderKind::Country));
+}

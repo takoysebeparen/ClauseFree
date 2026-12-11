@@ -59,12 +59,17 @@ pub struct Options {
     /// Seconds on the clock of the animated map effects (the demilitarised pulse), held still. Default: the clock
     /// runs, except for `--screenshot`, which holds it at 0 so that shots are repeatable.
     pub time: Option<f64>,
+    /// The country the player commands (its tag). Without it the window only watches the simulation run.
+    pub play: Option<String>,
 }
 
 pub const USAGE: &str = "usage: clausefree [--mode overlay|terrain|political] [--export map.png] \
 [--screenshot shot.png] [--window 1600x900] [--focus <province id>] [--scale <map pixels per screen pixel>] \
-[--time <seconds>]\n\
+[--time <seconds>] [--play <TAG>]\n\
 In the window, M switches between the views: overlay (country colours over the terrain), terrain, political.\n\
+Space pauses or runs the game, 1 to 5 set its speed; with --play, a left click on a province selects your \
+divisions there, a right click sends them to the province under the cursor and Ctrl with a right click \
+declares war on its controller.\n\
 The game directory is taken from the HOI4_DIR environment variable.";
 
 /// Parses the command line (without the program name).
@@ -110,6 +115,13 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, Str
                     return Err(format!("--time {v}: must be a finite number"));
                 }
                 o.time = Some(t);
+            }
+            "--play" => {
+                let v = value()?;
+                if data::Tag::parse(&v).is_none() {
+                    return Err(format!("--play {v}: expected a country tag"));
+                }
+                o.play = Some(v);
             }
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
@@ -196,6 +208,14 @@ pub fn pixel_to_world(x: f32, y: f32, map: (u32, u32)) -> (f32, f32) {
     (x + 0.5 - map.0 as f32 / 2.0, map.1 as f32 / 2.0 - (y + 0.5))
 }
 
+/// The map pixel under world position `(x, y)` (the inverse of [`pixel_to_world`], wrapping east-west), or `None`
+/// north or south of the map.
+pub fn world_to_pixel(x: f32, y: f32, map: (u32, u32)) -> Option<(u32, u32)> {
+    let px = (wrap_x(x, map.0) + map.0 as f32 / 2.0).floor();
+    let py = (map.1 as f32 / 2.0 - y).floor();
+    (py >= 0.0 && py < map.1 as f32).then(|| ((px as u32).min(map.0.saturating_sub(1)), py as u32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,9 +226,11 @@ mod tests {
 
     #[test]
     fn parses_all_options() {
-        let o =
-            parse_args(args("--export a.png --screenshot b.png --window 800x600 --focus 42 --scale 0.5 --time 1.25"))
-                .expect("valid");
+        let o = parse_args(args(
+            "--export a.png --screenshot b.png --window 800x600 --focus 42 --scale 0.5 --time 1.25 --play GER",
+        ))
+        .expect("valid");
+        assert_eq!(o.play.as_deref(), Some("GER"));
         assert_eq!(o.time, Some(1.25));
         assert_eq!(o.export, Some(PathBuf::from("a.png")));
         assert_eq!(o.screenshot, Some(PathBuf::from("b.png")));
@@ -223,6 +245,18 @@ mod tests {
     }
 
     #[test]
+    fn world_positions_land_on_their_pixels() {
+        let map = (5632, 2048);
+        for (x, y) in [(0, 0), (5631, 2047), (100, 17), (2816, 1024)] {
+            let (wx, wy) = pixel_to_world(x as f32, y as f32, map);
+            assert_eq!(world_to_pixel(wx, wy, map), Some((x, y)));
+            // One map width to the east is the same pixel.
+            assert_eq!(world_to_pixel(wx + 5632.0, wy, map), Some((x, y)));
+        }
+        assert_eq!(world_to_pixel(0.0, 1025.0, map), None, "north of the map");
+    }
+
+    #[test]
     fn rejects_bad_options() {
         for bad in [
             "--mode relief",
@@ -234,6 +268,8 @@ mod tests {
             "--time inf",
             "--time soon",
             "--export",
+            "--play",
+            "--play germany",
             "--what",
         ] {
             assert!(parse_args(args(bad)).is_err(), "{bad}");

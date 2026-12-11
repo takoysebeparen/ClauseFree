@@ -50,8 +50,21 @@ recorded in `CANON.md`.
 
 ## How to see it
 
-There is no interface for orders yet. The headless example declares a war and lets one division attack its
-neighbour, printing the battle day by day:
+The window (first version of the minimal interface, 2026-12-11, `crates/app/src/play.rs`) runs the game on the
+map:
+
+```
+cargo run --release -p app -- --play GER
+```
+
+Space pauses or runs (the game starts paused), 1 to 5 set the speed (1, 4, 12, 48 and 168 game hours a second: our
+choice), the date is in the window title. Divisions are small squares in their country's colour, one per country and
+province. A left click on a province selects your divisions in it (white), a right click sends them to the province
+under the cursor, and Ctrl with a right click declares war on that province's controller. Occupied provinces take
+the occupier's colour (checked with a screenshot); the border lines stay those of the start. No panels for research
+and production yet, no battle display, no AI: other countries do not move.
+
+The headless example declares a war and lets one division attack its neighbour, printing the battle day by day:
 
 ```
 cargo run --release -p sim --example skirmish -- [ATTACKER DEFENDER] [days] [seed]
