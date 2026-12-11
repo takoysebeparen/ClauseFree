@@ -163,6 +163,7 @@ fn province_at_cursor(
 pub fn orders(
     buttons: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
+    panels: Res<crate::panels::Panels>,
     mut play: ResMut<Play>,
     view_size: Res<MapView>,
     window: Single<&Window, With<PrimaryWindow>>,
@@ -170,6 +171,9 @@ pub fn orders(
     mut pressed_at: Local<Option<Vec2>>,
 ) {
     let Some(player) = play.player else { return };
+    if crate::panels::over_panel(&panels, &window) {
+        return;
+    }
     let cursor = window.physical_cursor_position();
     if buttons.just_pressed(MouseButton::Left) {
         *pressed_at = cursor;

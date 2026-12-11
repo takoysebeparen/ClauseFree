@@ -20,6 +20,7 @@ use clausewitz::{Block, Entry};
 use common::Fixed;
 use vfs::Vfs;
 
+use crate::country_history::{StartTrigger, UnknownTrigger, all, triggers};
 use crate::report::{IssueKind, Report};
 use crate::source::{Constants, Ctx, Fields, Source, evaluation_order};
 use crate::types::NumberList;
@@ -144,8 +145,18 @@ pub struct TechFolder {
     pub name: String,
     pub ledger: Option<String>,
     pub doctrine: bool,
-    /// The folder has an `available` trigger (deferred to the script VM).
+    /// The folder has an `available` trigger.
     pub conditional: bool,
+    /// The `available` trigger's parts (joined by AND; see [`TechFolder::is_available`]).
+    pub available: Vec<StartTrigger>,
+}
+
+impl TechFolder {
+    /// Whether the research screen shows the folder, `has_dlc(name)` telling which DLC are present: its
+    /// `available` trigger (the game files use only `has_dlc`, `NOT` and `OR` there), true without one.
+    pub fn is_available(&self, has_dlc: &dyn Fn(&str) -> bool) -> Result<bool, UnknownTrigger> {
+        all(&self.available, has_dlc)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -239,6 +250,12 @@ pub fn parse_tags(src: &Source, report: &mut Report, out: &mut Technologies) {
                 folder.doctrine = ctx.bool(d, "technology_folder.doctrine").unwrap_or(false);
             }
             folder.conditional = body.entries().any(|e| e.key.text == "available");
+            folder.available = body
+                .entries()
+                .filter(|e| e.key.text == "available")
+                .filter_map(|e| e.value.as_block())
+                .flat_map(triggers)
+                .collect();
             f.defer_matching(|k| k == "available");
             f.finish(&mut ctx);
             if out.folder(&folder.name).is_some() {

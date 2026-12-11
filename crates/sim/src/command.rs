@@ -46,8 +46,8 @@ pub enum CommandKind {
     /// Opens a production line of `equipment` with `factories` military factories, after the country's other lines
     /// ([`crate::production`]). The count is clamped to 0 and the line's limit.
     AddProductionLine { country: Tag, equipment: String, factories: i64 },
-    /// Changes how many factories a line asks for: new factories start at base efficiency, removed ones are taken
-    /// from the end of the line.
+    /// Changes how many factories a line asks for (clamped to 0 and the line's limit); the factory slots keep their
+    /// efficiency, a slot used again resumes from where it decayed to (oracle O8).
     SetLineFactories { country: Tag, line: usize, factories: i64 },
     /// Closes a line; its progress towards the next unit is lost (a guess).
     RemoveProductionLine { country: Tag, line: usize },

@@ -1405,8 +1405,10 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
 - Not modelled yet: every research bonus (ideas, technologies such as `research_speed_factor`, difficulty, laws,
   design teams, licences, technology sharing, limited-use and ahead-of-time bonuses), `research_cost_coeff` of paths,
   what a `dependencies` value means; technologies with an `allow` trigger (133, mostly `always = no` and special
-  projects) or `is_special_project_tech`, and those outside a non-doctrine research folder, cannot be chosen; a
-  completed technology only becomes known (its unlocks and modifiers do not reach the world yet).
+  projects) or `is_special_project_tech`, and those outside a non-doctrine research folder the installed DLC show
+  (`technology_folders` `available`, only `has_dlc`, `NOT` and `OR` in the files: `naval_folder` without Man the Guns,
+  `mtgnavalfolder` with it), cannot be chosen; a completed technology only becomes known (its unlocks and modifiers
+  do not reach the world yet).
 - Test: `crates/sim/src/research.rs` (`oracle_o8_research_days_ahead_of_time`), `crates/sim/tests/research.rs`
   (game data), `crates/sim/tests/slice.rs`
 

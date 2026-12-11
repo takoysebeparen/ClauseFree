@@ -61,11 +61,13 @@ pub struct Options {
     pub time: Option<f64>,
     /// The country the player commands (its tag). Without it the window only watches the simulation run.
     pub play: Option<String>,
+    /// A panel open at the start: `research` or `production`.
+    pub panel: Option<String>,
 }
 
 pub const USAGE: &str = "usage: clausefree [--mode overlay|terrain|political] [--export map.png] \
 [--screenshot shot.png] [--window 1600x900] [--focus <province id>] [--scale <map pixels per screen pixel>] \
-[--time <seconds>] [--play <TAG>]\n\
+[--time <seconds>] [--play <TAG>] [--panel research|production]\n\
 In the window, M switches between the views: overlay (country colours over the terrain), terrain, political.\n\
 Space pauses or runs the game, 1 to 5 set its speed; with --play, a left click on a province selects your \
 divisions there, a right click sends them to the province under the cursor and Ctrl with a right click \
@@ -122,6 +124,13 @@ pub fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, Str
                     return Err(format!("--play {v}: expected a country tag"));
                 }
                 o.play = Some(v);
+            }
+            "--panel" => {
+                let v = value()?;
+                if v != "research" && v != "production" {
+                    return Err(format!("--panel {v}: expected research or production"));
+                }
+                o.panel = Some(v);
             }
             "-h" | "--help" => return Err(USAGE.to_string()),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
@@ -270,6 +279,7 @@ mod tests {
             "--export",
             "--play",
             "--play germany",
+            "--panel trade",
             "--what",
         ] {
             assert!(parse_args(args(bad)).is_err(), "{bad}");

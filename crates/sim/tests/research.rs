@@ -58,4 +58,9 @@ fn research_on_game_data() {
     let allowed = db.technologies.list.iter().filter(|t| t.has_script("allow")).count();
     assert!(allowed > 100, "{allowed}");
     assert!(db.technologies.list.iter().filter(|t| t.has_script("allow")).all(|t| !r.techs[&t.name].selectable));
+    // `naval_folder` is `available` only without Man the Guns: its technologies are hidden when it is installed, and
+    // those of `mtgnavalfolder` shown.
+    let mtg = db.dlc.iter().any(|d| d == "Man the Guns");
+    assert_eq!(r.techs["early_battlecruiser"].selectable, !mtg);
+    assert_eq!(r.techs["basic_ship_hull_light"].selectable, mtg, "basic_ship_hull_light");
 }

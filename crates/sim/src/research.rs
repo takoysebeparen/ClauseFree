@@ -24,7 +24,8 @@
 //! technology is chosen; whether the game finishes on the day our count does or one day earlier; progress beyond completion is
 //! lost; progress on a technology taken out of its slot is kept for later. **Knowingly simplified** until the script
 //! layer exists: no research bonus (ideas, technologies, difficulty, laws, design teams, licences, sharing), technologies
-//! with an `allow` trigger or marked `is_special_project_tech` cannot be chosen, nothing happens when a technology
+//! with an `allow` trigger or marked `is_special_project_tech` cannot be chosen, nor those only in folders the installed
+//! DLC hide (a folder's `available` trigger, `has_dlc` only), nothing happens when a technology
 //! completes besides becoming known (its unlocks and modifiers are not applied to the world yet).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,9 +74,15 @@ impl ResearchRules {
     pub fn from_database(db: &Database) -> Result<ResearchRules, MissingDefine> {
         let number = |path: &str| db.defines.number(path).ok_or_else(|| MissingDefine(path.to_string()));
         let mut techs: BTreeMap<String, TechInfo> = BTreeMap::new();
+        let has_dlc = |name: &str| db.dlc.iter().any(|d| d == name);
         for def in &db.technologies.list {
-            let in_research_folder =
-                def.folders.iter().any(|p| db.technologies.folder(&p.folder).is_some_and(|f| !f.doctrine));
+            // A folder the installed DLC hide (`available`, e.g. `naval_folder` without Man the Guns) does not count;
+            // one whose trigger cannot be evaluated does not either.
+            let in_research_folder = def.folders.iter().any(|p| {
+                db.technologies
+                    .folder(&p.folder)
+                    .is_some_and(|f| !f.doctrine && f.is_available(&has_dlc).unwrap_or(false))
+            });
             let selectable = def.research_cost.is_some()
                 && in_research_folder
                 && !def.has_script("allow")
@@ -153,7 +160,8 @@ pub struct CountryResearch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Blocked {
     UnknownTechnology,
-    /// It has an `allow` trigger, is a special project's or is not in a research folder (see the module docs).
+    /// It has an `allow` trigger, is a special project's or is not in a research folder the installed DLC show (see the
+    /// module docs).
     NotSelectable,
     AlreadyKnown,
     /// Another slot of the country researches it.

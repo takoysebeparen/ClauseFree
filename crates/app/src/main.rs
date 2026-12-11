@@ -4,7 +4,7 @@
 //!
 //! A developer build, not the game interface. Controls: mouse wheel zooms at the cursor, left or middle mouse button
 //! drags the map, arrow keys / WASD pan (the map wraps around east-west), M switches the view, Space pauses or runs
-//! the game, 1 to 5 set its speed, and with `--play TAG` a left click selects your divisions in a province and a
+//! the game, 1 to 5 set its speed, R and P open the research and production panels, and with `--play TAG` a left click selects your divisions in a province and a
 //! right click sends them (Ctrl and right click declares war on the province's controller); Escape quits.
 //! `--screenshot` and `--export` run without a person at the keyboard (see `view::USAGE`).
 //!
@@ -12,6 +12,7 @@
 //! (`render`), which show the map at one texel per map pixel and the far camera.
 
 mod map_material;
+mod panels;
 mod play;
 mod view;
 
@@ -296,6 +297,11 @@ fn start_play(game: Game, player: Option<data::Tag>) -> play::Play {
 
 fn run_window(options: Options, view: MapView, state: MapState, play: play::Play) -> ExitCode {
     let window = options.window.unwrap_or(view::DEFAULT_WINDOW);
+    let open = match options.panel.as_deref() {
+        Some("research") => Some(panels::Which::Research),
+        Some("production") => Some(panels::Which::Production),
+        _ => None,
+    };
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
@@ -315,6 +321,8 @@ fn run_window(options: Options, view: MapView, state: MapState, play: play::Play
         .insert_resource(Settings(options))
         .insert_resource(state)
         .insert_resource(play)
+        .insert_resource(panels::Panels::opened(open))
+        .add_observer(panels::on_click)
         .add_systems(Startup, setup)
         .add_systems(
             Update,
@@ -324,11 +332,13 @@ fn run_window(options: Options, view: MapView, state: MapState, play: play::Play
                 switch_mode,
                 follow_camera_height,
                 animate_pulse,
+                panels::toggle,
                 play::advance,
                 play::orders,
                 play::follow_control,
                 play::draw_markers,
                 play::show_status,
+                panels::draw,
                 quit_on_escape,
                 auto_screenshot,
             )
