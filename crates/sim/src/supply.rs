@@ -1,8 +1,9 @@
 //! Supply: how much supply reaches each province, and how much of what a division asks it gets (milestone M8).
 //!
 //! **Stage 1: availability only.** The system computes a *supplied fraction* for every division each hour and stores
-//! it in [`World::supply`]; nothing reads it yet (organisation, speed and combat penalties are the next step, and
-//! combat stays untouched: its numbers were tuned against oracle O2/O4).
+//! it in [`World::supply`], and the division's stored supply in [`World::supply_store`] (its gain measured by oracle
+//! O12, see [`StoredSupply`]); nothing reads them yet (penalties to speed, organisation and combat are not measured
+//! and come later, and combat stays untouched: its numbers were tuned against oracle O2/O4).
 //!
 //! Province supply has two sources (wiki "Logistics"; tooltips of the supply map mode):
 //!
@@ -104,6 +105,77 @@ pub struct SupplyRules {
     pub nodes: Vec<ProvinceId>,
     /// Railway links of each province, with the level (the highest where lines share a link), in both directions.
     pub rails: BTreeMap<ProvinceId, Vec<(ProvinceId, i64)>>,
+    /// `NMilitary.SUPPLY_GRACE`: the hours of supply a division carries at the start (72, "troops always carry 3
+    /// days of food and supply").
+    pub grace: Fixed,
+    /// `ARMY_SUPPLY_RATIO_STARTING_GAIN`.
+    pub starting_gain: Fixed,
+    /// `ARMY_SUPPLY_RATIO_SPEED_GAIN_PER_HOUR`.
+    pub gain_speed: Fixed,
+    /// `ARMY_MAX_SUPPLY_RATIO_GAIN_PER_HOUR`.
+    pub max_gain: Fixed,
+    /// The province graph as arrays for the daily flows; built by [`SupplyRules::build_dense`] (empty until then).
+    pub dense: Dense,
+}
+
+/// What a division has stored beyond the hour's supply (oracle O12: the saves' `army_current_supply_ratio` and
+/// `supply_gain`). Measured: a fully supplied division starts at [`SupplyRules::grace`] hours and gains `gain` hours
+/// each hour, `gain` rising by `ARMY_SUPPLY_RATIO_SPEED_GAIN_PER_HOUR` each hour up to
+/// `ARMY_MAX_SUPPLY_RATIO_GAIN_PER_HOUR`, until `STORED_SUPPLY_CAP` times the grace (108 hours).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredSupply {
+    pub hours: Fixed,
+    pub gain: Fixed,
+}
+
+impl crate::hash::StateHash for StoredSupply {
+    fn hash_into(&self, h: &mut crate::hash::StateHasher) {
+        self.hours.hash_into(h);
+        self.gain.hash_into(h);
+    }
+}
+
+/// The most hours a division stores, as a multiple of the grace: 108 / 72 in every German division of the start save
+/// (oracle O12; the wiki says "the base amount of stored supply is 150%"). Some divisions of other countries show
+/// 156: not explained (the wiki ties extra hours to special forces technologies), not modelled.
+pub const STORED_SUPPLY_CAP: Fixed = Fixed::from_raw(Fixed::SCALE * 3 / 2);
+
+impl SupplyRules {
+    /// The most hours of stored supply.
+    pub fn stored_cap(&self) -> Fixed {
+        self.grace * STORED_SUPPLY_CAP
+    }
+
+    /// A division's store after one hour in which it got `fraction` of its demand.
+    ///
+    /// **Measured (O12)**, fully supplied: the gain rises by `gain_speed` (to `max_gain`) and the hours rise by the
+    /// gain, up to the cap. **Guess (not measured)**, short of supply: the gain falls back to `starting_gain` and the
+    /// stored hours fall by `(1 - fraction) × grace / 24` an hour, the define's comment "they will lose up to 100%
+    /// supply every day depending on how bad supply flow is" read with 100% = the grace.
+    pub fn next_store(&self, store: StoredSupply, fraction: Fixed) -> StoredSupply {
+        if fraction >= Fixed::ONE {
+            let mut gain = store.gain + self.gain_speed;
+            if gain > self.max_gain {
+                gain = self.max_gain;
+            }
+            let mut hours = store.hours + gain;
+            let cap = self.stored_cap();
+            if hours > cap {
+                hours = cap;
+            }
+            StoredSupply { hours, gain }
+        } else {
+            let day = Fixed::from_int(24);
+            let loss = ((Fixed::ONE - fraction) * self.grace).checked_div(day).unwrap_or(Fixed::ZERO);
+            let hours = if store.hours > loss { store.hours - loss } else { Fixed::ZERO };
+            StoredSupply { hours, gain: self.starting_gain }
+        }
+    }
+
+    /// The store of a division that has just been created.
+    pub fn new_store(&self) -> StoredSupply {
+        StoredSupply { hours: self.grace, gain: self.starting_gain }
+    }
 }
 
 /// One supply hub: where it stands, what it gives there and how fast its flow falls (the `CAPITAL_*` or `NODE_*`
@@ -200,7 +272,14 @@ impl SupplyRules {
         for links in rails.values_mut() {
             links.sort();
         }
+        let grace_path = "NDefines.NMilitary.SUPPLY_GRACE".to_string();
+        let grace = db.defines.number(&grace_path).ok_or(MissingDefine(grace_path))?;
         Ok(SupplyRules {
+            grace,
+            starting_gain: number("ARMY_SUPPLY_RATIO_STARTING_GAIN")?,
+            gain_speed: number("ARMY_SUPPLY_RATIO_SPEED_GAIN_PER_HOUR")?,
+            max_gain: number("ARMY_MAX_SUPPLY_RATIO_GAIN_PER_HOUR")?,
+            dense: Dense::default(),
             capital_flow: number("CAPITAL_INITIAL_SUPPLY_FLOW")?,
             capital_start_penalty: number("CAPITAL_STARTING_PENALTY_PER_PROVINCE")?,
             capital_added_penalty: number("CAPITAL_ADDED_PENALTY_PER_PROVINCE")?,
@@ -406,12 +485,208 @@ impl SupplyRules {
     }
 }
 
+/// The province graph of the flows as plain arrays (indexes, not ids), built once from the network: the flows of
+/// about 700 hubs a day are the costly part of supply, and `BTreeMap`s made them 22 ms.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Dense {
+    /// Province ids in index order (sorted).
+    pub ids: Vec<ProvinceId>,
+    pub index: BTreeMap<ProvinceId, u32>,
+    /// Neighbours of each province, by index, in the network's order.
+    pub edges: Vec<Vec<u32>>,
+    /// `1 - SUPPLY_FLOW_DROP_REDUCTION_AT_MAX_INFRA × infrastructure / maximum` of the province's state: what a flow
+    /// leaving the province keeps of each step's cost.
+    pub leave: Vec<Fixed>,
+    /// `1 + supply_flow_penalty_factor` of the province's terrain: what entering it multiplies the step's cost by.
+    pub enter: Vec<Fixed>,
+}
+
+/// Buffers reused between flows (no allocation per hub).
+struct Scratch {
+    best: Vec<Fixed>,
+    touched: Vec<u32>,
+    next: Vec<Fixed>,
+    next_touched: Vec<u32>,
+    frontier: Vec<(u32, Fixed)>,
+}
+
+impl Scratch {
+    fn new(n: usize) -> Scratch {
+        Scratch {
+            best: vec![Fixed::MAX; n],
+            touched: Vec::new(),
+            next: vec![Fixed::MAX; n],
+            next_touched: Vec::new(),
+            frontier: Vec::new(),
+        }
+    }
+}
+
+impl SupplyRules {
+    /// The arrays for the flows, from the movement network and the states' provinces.
+    pub fn build_dense(&self, network: &Network, territory: &crate::control::Territory) -> Dense {
+        let mut dense = Dense::default();
+        for id in network.nodes.keys() {
+            dense.index.insert(*id, dense.ids.len() as u32);
+            dense.ids.push(*id);
+        }
+        let max_level = Fixed::from_int(self.infrastructure_max.max(1));
+        for id in &dense.ids {
+            let node = &network.nodes[id];
+            dense.edges.push(node.edges.iter().filter_map(|e| dense.index.get(&e.to).copied()).collect());
+            let level = territory.state_of.get(id).and_then(|s| self.state_infrastructure.get(s)).copied().unwrap_or(0);
+            let reduction =
+                self.infra_drop_reduction * Fixed::from_int(level).checked_div(max_level).unwrap_or(Fixed::ZERO);
+            dense.leave.push(Fixed::ONE - reduction);
+            dense.enter.push(Fixed::ONE + self.terrain_penalty.get(id).copied().unwrap_or(Fixed::ZERO));
+        }
+        dense
+    }
+
+    /// [`SupplyRules::flow`] on the arrays: the supply of one hub is left in `scratch.best` (cost, not supply) for
+    /// the provinces in `scratch.touched`. `control` is the controller of each index.
+    fn flow_dense(&self, control: &[Option<Tag>], tag: Tag, hub: Hub, scratch: &mut Scratch) {
+        let dense = &self.dense;
+        let Some(start_index) = dense.index.get(&hub.province).copied() else { return };
+        if control[start_index as usize] != Some(tag) {
+            return;
+        }
+        scratch.best[start_index as usize] = Fixed::ZERO;
+        scratch.touched.push(start_index);
+        scratch.frontier.clear();
+        scratch.frontier.push((start_index, Fixed::ZERO));
+        for step in 1..=MAX_STEPS {
+            let base = hub.start_penalty + hub.added_penalty * Fixed::from_int(step - 1);
+            for k in 0..scratch.frontier.len() {
+                let (from, cost) = scratch.frontier[k];
+                let leaving = base * dense.leave[from as usize];
+                for &to in &dense.edges[from as usize] {
+                    if control[to as usize] != Some(tag) {
+                        continue;
+                    }
+                    let mut penalty = leaving * dense.enter[to as usize];
+                    if penalty < Fixed::ZERO {
+                        penalty = Fixed::ZERO;
+                    }
+                    let total = cost + penalty;
+                    if hub.start - total < self.flow_threshold {
+                        continue;
+                    }
+                    let slot = &mut scratch.next[to as usize];
+                    if *slot == Fixed::MAX {
+                        scratch.next_touched.push(to);
+                        *slot = total;
+                    } else if total < *slot {
+                        *slot = total;
+                    }
+                }
+            }
+            if scratch.next_touched.is_empty() {
+                break;
+            }
+            scratch.frontier.clear();
+            for k in 0..scratch.next_touched.len() {
+                let to = scratch.next_touched[k];
+                let cost = scratch.next[to as usize];
+                scratch.next[to as usize] = Fixed::MAX;
+                scratch.frontier.push((to, cost));
+                let slot = &mut scratch.best[to as usize];
+                if *slot == Fixed::MAX {
+                    scratch.touched.push(to);
+                    *slot = cost;
+                } else if cost < *slot {
+                    *slot = cost;
+                }
+            }
+            scratch.next_touched.clear();
+        }
+    }
+
+    /// [`SupplyRules::hub_supply`] on the arrays; the result is the same.
+    fn hub_supply_dense(
+        &self,
+        world: &World,
+        control: &[Option<Tag>],
+        tag: Tag,
+        scratch: &mut Scratch,
+        total: &mut [Fixed],
+        total_touched: &mut Vec<u32>,
+    ) -> BTreeMap<ProvinceId, Fixed> {
+        let mut out = BTreeMap::new();
+        let Some(capital) = self.capitals.get(&tag).copied() else { return out };
+        if world.province_control.get(&capital) != Some(&tag) {
+            return out;
+        }
+        let mut hubs: Vec<Hub> = vec![Hub {
+            province: capital,
+            start: self.capital_flow + Fixed::from_int(self.max_rail_level) * self.rail_bonus,
+            start_penalty: self.capital_start_penalty,
+            added_penalty: self.capital_added_penalty,
+        }];
+        let levels = self.rail_levels(world, tag, capital);
+        for node in &self.nodes {
+            if *node == capital {
+                continue;
+            }
+            let Some(level) = levels.get(node).copied().filter(|l| *l > 0) else { continue };
+            hubs.push(Hub {
+                province: *node,
+                start: self.node_flow + Fixed::from_int(level) * self.rail_bonus,
+                start_penalty: self.node_start_penalty,
+                added_penalty: self.node_added_penalty,
+            });
+        }
+        for hub in hubs {
+            self.flow_dense(control, tag, hub, scratch);
+            for k in 0..scratch.touched.len() {
+                let i = scratch.touched[k] as usize;
+                let supply = hub.start - scratch.best[i];
+                scratch.best[i] = Fixed::MAX;
+                if total[i] == Fixed::MAX {
+                    total[i] = supply;
+                    total_touched.push(i as u32);
+                } else {
+                    total[i] += supply;
+                }
+            }
+            scratch.touched.clear();
+        }
+        for &i in total_touched.iter() {
+            out.insert(self.dense.ids[i as usize], total[i as usize]);
+            total[i as usize] = Fixed::MAX;
+        }
+        total_touched.clear();
+        out
+    }
+}
+
+/// The stored supply of the divisions of a new world: every division starts with the grace and the starting gain
+/// (oracle O12: 72 hours, gain 0 in the start save). Empty when the defines are missing.
+pub fn start_store(db: &Database, divisions: impl Iterator<Item = DivisionId>) -> BTreeMap<DivisionId, StoredSupply> {
+    let grace = db.defines.number("NDefines.NMilitary.SUPPLY_GRACE");
+    let gain = db.defines.number("NDefines.NSupply.ARMY_SUPPLY_RATIO_STARTING_GAIN");
+    match (grace, gain) {
+        (Some(hours), Some(gain)) => divisions.map(|id| (id, StoredSupply { hours, gain })).collect(),
+        _ => BTreeMap::new(),
+    }
+}
+
 /// The hub supply of every country that has a capital under its control.
 pub fn hub_tables(world: &World, rules: &Rules) -> BTreeMap<Tag, BTreeMap<ProvinceId, Fixed>> {
     let Some(sr) = rules.supply.as_ref() else { return BTreeMap::new() };
     let mut tables = BTreeMap::new();
+    let n = sr.dense.ids.len();
+    let control: Vec<Option<Tag>> = sr.dense.ids.iter().map(|p| world.province_control.get(p).copied()).collect();
+    let mut scratch = Scratch::new(n);
+    let mut total = vec![Fixed::MAX; n];
+    let mut total_touched: Vec<u32> = Vec::new();
     for tag in sr.capitals.keys() {
-        let table = sr.hub_supply(world, rules, *tag);
+        let table = if n == 0 {
+            // No arrays built (hand-made rules): the reference version.
+            sr.hub_supply(world, rules, *tag)
+        } else {
+            sr.hub_supply_dense(world, &control, *tag, &mut scratch, &mut total, &mut total_touched)
+        };
         if !table.is_empty() {
             tables.insert(*tag, table);
         }
@@ -455,6 +730,7 @@ impl System for Supplying {
         let Some(sr) = rules.supply.as_ref() else {
             world.supply.clear();
             world.hub_supply.clear();
+            world.supply_store.clear();
             return;
         };
         if world.hub_supply.is_empty() {
@@ -500,7 +776,13 @@ impl System for Supplying {
                 result.insert(*id, if fraction > Fixed::ONE { Fixed::ONE } else { fraction });
             }
         }
+        let mut store: BTreeMap<DivisionId, StoredSupply> = BTreeMap::new();
+        for (id, fraction) in &result {
+            let before = world.supply_store.get(id).copied().unwrap_or_else(|| sr.new_store());
+            store.insert(*id, sr.next_store(before, *fraction));
+        }
         world.supply = result;
+        world.supply_store = store;
     }
 }
 
@@ -565,6 +847,11 @@ mod tests {
             capitals: [(tag("AAA"), ids[0])].into(),
             nodes: vec![ids[2]],
             rails: BTreeMap::new(),
+            grace: f("72"),
+            starting_gain: f("0"),
+            gain_speed: f("0.01"),
+            max_gain: f("0.15"),
+            dense: Dense::default(),
         };
         let mut world = World::empty(GameTime(0), 1);
         for id in &ids {
@@ -644,6 +931,57 @@ mod tests {
         assert_eq!(cut.keys().map(|p| p.0).collect::<Vec<_>>(), [1], "a railway through an enemy province is cut");
     }
 
+    #[test]
+    fn a_fully_supplied_division_stores_more_each_hour_up_to_the_cap() {
+        let (supply, _rules, _world) = line();
+        let mut store = supply.new_store();
+        assert_eq!((store.hours, store.gain), (f("72"), f("0")));
+        // Oracle O12: 72.01, 72.03, 72.06, 72.10, 72.15 (the gain rises by 0.01 an hour).
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            store = supply.next_store(store, Fixed::ONE);
+            seen.push(store.hours);
+        }
+        assert_eq!(seen, [f("72.01"), f("72.03"), f("72.06"), f("72.1"), f("72.15")]);
+        for _ in 0..2000 {
+            store = supply.next_store(store, Fixed::ONE);
+        }
+        assert_eq!((store.hours, store.gain), (f("108"), f("0.15")), "cap 1.5 x the grace, gain at its maximum");
+    }
+
+    #[test]
+    fn a_division_short_of_supply_loses_its_store_and_its_gain() {
+        // A guess, not measured (docs/CANON.md, "Stored supply"): the loss is (1 - fraction) x grace / 24 an hour.
+        let (supply, _rules, _world) = line();
+        let store = StoredSupply { hours: f("100"), gain: f("0.15") };
+        let after = supply.next_store(store, f("0"));
+        assert_eq!((after.hours, after.gain), (f("97"), f("0")));
+        let half = supply.next_store(store, f("0.5"));
+        assert_eq!(half.hours, f("98.5"));
+        let empty = supply.next_store(StoredSupply { hours: f("1"), gain: f("0") }, f("0"));
+        assert_eq!(empty.hours, Fixed::ZERO, "never below zero");
+    }
+
+    #[test]
+    fn the_array_version_gives_the_same_tables_as_the_reference() {
+        let (mut supply, mut rules, world) = line();
+        supply.state_infrastructure.insert(StateId(1), 3);
+        supply.terrain_penalty.insert(ProvinceId(2), f("0.1"));
+        supply.terrain_penalty.insert(ProvinceId(4), f("-0.2"));
+        for (a, b) in [(1, 2), (2, 3)] {
+            supply.rails.entry(ProvinceId(a)).or_default().push((ProvinceId(b), 3));
+            supply.rails.entry(ProvinceId(b)).or_default().push((ProvinceId(a), 3));
+        }
+        for links in supply.rails.values_mut() {
+            links.sort();
+        }
+        supply.dense = supply.build_dense(&rules.network, &rules.territory);
+        let reference = supply.hub_supply(&world, &rules, tag("AAA"));
+        assert!(reference.len() >= 4, "the capital's and the node's flows: {reference:?}");
+        rules.supply = Some(supply);
+        let tables = hub_tables(&world, &rules);
+        assert_eq!(tables.get(&tag("AAA")), Some(&reference));
+    }
     #[test]
     fn state_supply_adds_infrastructure_population_base_and_victory_points() {
         let (mut supply, mut rules, mut world) = line();

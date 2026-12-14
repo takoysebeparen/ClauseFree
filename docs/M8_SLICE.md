@@ -50,8 +50,8 @@ recorded in `CANON.md`.
       2026-12-11** (see "How to see it"). **Benchmark: first run 2026-12-11** (`docs/PROFILING.md`, "Ours: the same
       January"): 0.16 ms a game hour against the original's 21.1 ms, not like for like (no AI, countries). **Supply, first
       stage: 2026-12-11** (`sim::supply`; state supply measured by O10, hub flow an approximation fitted to O11):
-      each division gets a supplied fraction, nothing uses it yet; with it the idle hour costs 2.4 ms on average
-      (daily hub tables 22 ms, hourly fractions 1.4 ms); see `docs/CANON.md`, "State supply" and "Supply hub flow
+      each division gets a supplied fraction and a stored supply (gain measured by O12), nothing uses them yet;
+      with it the idle hour costs 2.0 ms on average (daily hub tables 9.5 ms, hourly fractions 1.7 ms); see `docs/CANON.md`, "State supply" and "Supply hub flow
       (partial)".
 
 ## How to see it
@@ -117,3 +117,31 @@ Each is a deliberate simplification or a guess, recorded in `CANON.md`; none is 
   simulation yet. States without victory points follow more than half of their provinces (a guess).
 - Speed of the code itself: finding the divisions in a province scans every division (fine for 1204; an index by
   province comes with the benchmark).
+
+## Future work for the slice (where the first version differs from the original, or waits for a measurement)
+
+Each item is marked here so nothing is mistaken for done; the reasons are in `docs/CANON.md`.
+
+**Supply** (the largest open area; stage 1 and the stored-supply gain exist, nothing reads them):
+- Penalties from supply (speed `OUT_OF_SUPPLY_SPEED`, organisation regain `OUT_OF_SUPPLY_MORALE`, the organisation cap
+  `SUPPLY_ORG_MAX_CAP`, combat `COMBAT_SUPPLY_LACK_*`, attrition `OUT_OF_SUPPLY_ATTRITION`): their maxima are in the
+  defines, how they scale with the supplied fraction and the stored hours is **not measured**. Needs O12 part 2 (a war,
+  divisions cut off; `docs/CANON.md`, "Stored supply"). Not to be switched on before naval and allied supply exist
+  (overseas divisions would starve at the start).
+- Naval supply (ports as hubs, convoys), allied supply sharing (needs factions), air supply, rivers as railways and as
+  a cost of the flow, weather, motorisation, damaged infrastructure, the railway throughput limit and trains.
+- Why a foreign controller at peace did not cut supply in the game (O12), and the 156 hours of stored supply some
+  divisions have.
+- The hub flow is an approximation (up to 0.2 off, terrain/rivers/railways not separated): more samples isolating one
+  effect each (`docs/CANON.md`, "Supply hub flow (partial)").
+- Speed: the hourly part does several map lookups per division; an index by province would cut it.
+
+**Interface** (`crates/app/src/play.rs`): the supplied fraction is not shown anywhere yet (a supply map mode or a line in
+the division's tooltip needs the app run and looked at, which was not possible without the game test session).
+
+**Battles and units** (unchanged from the list above): equipment losses and reinforcement from the stockpile (a
+reinforcement oracle is missing), designs of planes and ships, divisions' technology and doctrine modifiers, the
+Congo divisions made by script, combat tactics, width and reserves.
+
+**Countries and the world:** no AI, no factions or peace, no air or naval war, no events or focuses (M5), no diplomacy
+beyond declaring war, no strategic redeployment, no weather, no conversion of civilian factories, no energy.

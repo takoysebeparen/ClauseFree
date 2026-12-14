@@ -75,9 +75,12 @@ impl Rules {
         let research = ResearchRules::from_database(db).map_err(|e| report.research = Some(e)).ok();
         let production = ProductionRules::from_database(db).map_err(|e| report.production = Some(e)).ok();
         let (network, network_report) = Network::build(db, map, terrain);
-        let supply = SupplyRules::from_database(db, &network).map_err(|e| report.supply = Some(e)).ok();
+        let mut supply = SupplyRules::from_database(db, &network).map_err(|e| report.supply = Some(e)).ok();
         report.network = network_report;
         let territory = Territory::from_database(db);
+        if let Some(s) = supply.as_mut() {
+            s.dense = s.build_dense(&network, &territory);
+        }
         (
             Rules {
                 combat,

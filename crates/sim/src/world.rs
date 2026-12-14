@@ -21,6 +21,7 @@ use crate::production::{
 };
 use crate::research::{CountryResearch, start_research};
 use crate::rng::Rng;
+use crate::supply::{StoredSupply, start_store};
 use crate::time::{GameTime, TimeError};
 
 /// The define that holds the start date of a new game.
@@ -72,6 +73,8 @@ pub struct World {
     pub supply: BTreeMap<DivisionId, Fixed>,
     /// The hub supply each country has in each province, recomputed every day ([`crate::supply::HubSupply`]).
     pub hub_supply: BTreeMap<Tag, BTreeMap<ProvinceId, Fixed>>,
+    /// The supply each division has stored, in hours ([`crate::supply::StoredSupply`]; oracle O12).
+    pub supply_store: BTreeMap<DivisionId, StoredSupply>,
 }
 
 /// The key of a war between `a` and `b` in [`World::wars`].
@@ -129,6 +132,7 @@ impl World {
             production: BTreeMap::new(),
             supply: BTreeMap::new(),
             hub_supply: BTreeMap::new(),
+            supply_store: BTreeMap::new(),
         }
     }
 
@@ -181,6 +185,7 @@ impl World {
         let army = start_army(db, &existing);
         world.templates = army.templates;
         world.divisions = army.divisions;
+        world.supply_store = start_store(db, world.divisions.keys().copied());
         // Without the define a country whose history sets no slots has none.
         let base_slots = db.defines.number(BASE_RESEARCH_SLOTS_DEFINE).map_or(0, |n| n.trunc());
         world.research = start_research(db, base_slots, &world.countries);
@@ -233,5 +238,6 @@ impl StateHash for World {
         self.production.hash_into(h);
         self.supply.hash_into(h);
         self.hub_supply.hash_into(h);
+        self.supply_store.hash_into(h);
     }
 }

@@ -539,6 +539,31 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   21 of 43 Italian divisions; Germany none), because naval supply, allied supply sharing and rivers as railways
   are not modelled. Do not turn the fraction into penalties before those exist.
 
+### Stored supply
+- Status: gain **measured** 2026-12-11 (oracle O12, partial: interrupted by a power cut; series in
+  `oracle/data/o12_stored_supply.tsv`, 48 rows over 17 days, the same for all 30 German divisions); loss when short of
+  supply **not measured**
+- The save's `army_current_supply_ratio` is in **hours**: 72 at the start (`NMilitary.SUPPLY_GRACE`), `max_supply` 108
+  (1.5 × the grace: the wiki's "150%") in every German division. A fully supplied division gains `supply_gain` hours
+  each hour, and `supply_gain` itself rises by `ARMY_SUPPLY_RATIO_SPEED_GAIN_PER_HOUR` (0.01) each hour up to
+  `ARMY_MAX_SUPPLY_RATIO_GAIN_PER_HOUR` (0.15): 72, 72.01, 72.03, 72.06, 72.10, ... 73.05 after 14 hours, 77.4 on the third
+  day, 108 after about 12 days. `ARMY_SUPPLY_RATIO_STARTING_GAIN` (0) is the gain at the start.
+- Control of a state set to another country at **peace** (`setcontroller FRA` on a German state and a German province,
+  3 divisions) did not change a division's series: supply does not stop at the border of a country not at war with
+  you. Not yet understood what the game does there; ours cuts supply at any foreign controller.
+- Some divisions of other countries have `max_supply` 156 (242 of 1218): not explained (the wiki ties +48 hours to
+  special forces technologies); ours uses 108 for all.
+- **Guess (not measured):** short of supply the gain falls back to the starting gain and the stored hours fall by
+  `(1 - fraction) × grace / 24` an hour (the define's comment: "they will lose up to 100% supply every day depending
+  on how bad supply flow is", with 100% = the grace).
+- Implemented in `sim::supply` (`StoredSupply`, `World::supply_store`); the gain is tested against the saves'
+  series (`crates/sim/tests/supply_real.rs`, `stored_supply_o12`). Nothing reads the stored hours yet.
+- **Not measured, so not modelled:** how the stored hours and the hour's fraction together set the penalties (speed,
+  organisation and its cap, attack, defence, attrition), and how fast a division cut off in war loses its store. The
+  next oracle (O12 part 2) needs a war: the console has `no_wargoal`, but declaring it needs the diplomacy window
+  (right click on a country of the map, then its buttons); `effect <tag> <scripted_effect>` only runs scripted
+  effects by name.
+
 ### Supply hub flow (partial)
 - Status: **approximation** (first version in `sim::supply`, 2026-12-11); 18 samples (`oracle/data/o11_hub_samples.tsv`),
   two capitals (Berlin, Reykjavik), formula not pinned. `crates/sim/tests/supply_real.rs` (`hub_flow_o11`) keeps our
@@ -557,8 +582,10 @@ flags, `.dds` decoding, BMFont, localisation), map rendering, camera.
   (`RIVER_RAILWAY_LEVEL`); flow only through provinces the hub's country controls (no allies); a node counts only
   while railway links controlled provinces to the capital (no conversion cooldown `RAILWAY_CONVERSION_COOLDOWN`); no
   railway throughput limit; no weather, motorisation, damage, air or naval supply.
-- Cost (`example bench`, idle January 1936, 1204 divisions): the daily hub tables take about 22 ms, the hourly
-  fractions about 1.4 ms; the mean is 2.4 ms an hour against the original's 6 ms for `SUPPLY` (not like for like).
+- Cost (`example bench`, idle January 1936, 1204 divisions, release build): the daily hub tables take about 9.5 ms (22 ms
+  before the flows ran on arrays instead of maps; the result is identical on every country, tested), the hourly
+  fractions about 1.7 ms; the mean is 2.0 ms an hour against the original's 6 ms for `SUPPLY` (not like for like). The
+  hourly part still looks up several maps per division (an index by province is future work).
 - The tooltip with Ctrl held lists, per province, how much each hub gives ("6.18 from Berlin"), up to six hubs; a hub
   that gives about nothing is not listed (Berlin is absent 4 steps out).
 - **The capital hub gives 6.70 in its own province in both countries**, though their factory counts differ widely

@@ -161,3 +161,56 @@ fn supplied_fractions_at_the_start() {
     let ger = Tag::parse("GER").unwrap_or_else(|| panic!("tag"));
     assert_eq!(worst.get(&ger).map(|w| w.2), Some(0));
 }
+
+#[test]
+fn stored_supply_o12() {
+    let Some(mut game) = load() else { return };
+    let ger = Tag::parse("GER").unwrap_or_else(|| panic!("tag"));
+    let id = *game
+        .world
+        .divisions
+        .iter()
+        .find(|(_, d)| d.owner == ger)
+        .map(|(id, _)| id)
+        .unwrap_or_else(|| panic!("a German division"));
+    // The game's series of a fully supplied German division (oracle O12): date, hours stored, gain an hour.
+    let text =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../oracle/data/o12_stored_supply.tsv"))
+            .unwrap_or_else(|e| panic!("series: {e}"));
+    let fx = |s: &str| Fixed::parse(s).unwrap_or_else(|e| panic!("{s}: {e:?}"));
+    let tolerance = fx("0.011");
+    let mut hours_done = 0_i64;
+    let mut checked = 0;
+    for line in text.lines().filter(|l| !l.starts_with('#') && !l.starts_with("date\t")) {
+        let f: Vec<&str> = line.split('\t').collect();
+        // "1936.1.<day>.<hour>": hours since the start at 12:00 on 1 January.
+        let d: Vec<i64> = f[0].split('.').map(|p| p.parse().unwrap_or_else(|e| panic!("{e}"))).collect();
+        let offset = (d[2] - 1) * 24 + d[3] - 12;
+        while hours_done < offset {
+            sim::supply::Supplying.run(&mut game.world, &game.rules);
+            hours_done += 1;
+        }
+        let ours = game.world.supply_store[&id];
+        assert!((ours.hours - fx(f[1])).abs() <= tolerance, "{} hours: game {} ours {}", f[0], f[1], ours.hours);
+        assert!((ours.gain - fx(f[2])).abs() <= tolerance, "{} gain: game {} ours {}", f[0], f[2], ours.gain);
+        checked += 1;
+    }
+    assert!(checked > 40, "{checked} rows");
+}
+
+#[test]
+fn the_array_tables_equal_the_reference_on_the_real_map() {
+    let Some(game) = load() else { return };
+    let sr = supply(&game);
+    assert!(!sr.dense.ids.is_empty(), "the arrays are built with the rules");
+    let tables = sim::supply::hub_tables(&game.world, &game.rules);
+    let mut countries = 0;
+    for tag in sr.capitals.keys() {
+        let reference = sr.hub_supply(&game.world, &game.rules, *tag);
+        assert_eq!(tables.get(tag).cloned().unwrap_or_default(), reference, "{tag:?}");
+        if !reference.is_empty() {
+            countries += 1;
+        }
+    }
+    assert!(countries > 50, "{countries} countries with hub supply");
+}
