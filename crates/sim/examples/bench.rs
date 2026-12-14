@@ -9,8 +9,9 @@
 //! (pathfinding and movement); the original has no measurement matching these two. Needs `HOI4_DIR`.
 //!
 //! The times are wall-clock times of this process (the simulation itself never reads a clock). They cover only what
-//! the slice models (movement, combat, organisation, research, production): no supply, AI, politics, air, navy or
-//! weather, so they are not a like-for-like comparison with the original's full tick.
+//! the slice models (movement, combat, organisation, research, production, supply with its daily hub tables and
+//! hourly stored supply): no AI, politics, air, navy or weather, so they are not a like-for-like comparison with the
+//! original's full tick.
 
 use std::path::Path;
 use std::process::ExitCode;
