@@ -915,3 +915,21 @@ Pitfalls: at the far zoom the icons of buildings and stacks lie under the screen
 40% of the shots had no tooltip); zooming in with `wheel 14` and moving the pointer a little aside helps, but then
 the province under the pointer is no longer certain (two shots gave identical numbers). Berlin's own province can
 only be read that way. `goto_province` needs 8 to 10 s.
+
+### O12: stored supply of a division, part 1 (milestone M8), interrupted
+
+**Run 2026-12-11** (same game and start as O10, plain-text saves as O5/O8: `save_as_binary=no` copied before and
+restored after, `m1_window.ps1 console "savegame"` in a loop). New 1936 game as Germany, paused at 12:00; the
+provinces 6334 and the ten of state 53 set to FRA with `setcontroller`; then 14 hourly saves at speed 1 and 30 saves
+about 10 hours apart at speed 3, up to 18 January 03:00 (`oracle/tools/save_supply.awk` prints each division's
+`army_current_supply_ratio`, `supply_gain`, `max_supply`, organisation and location).
+
+Result: `docs/CANON.md`, "Stored supply"; series `oracle/data/o12_stored_supply.tsv`; test `stored_supply_o12`. All 30
+German divisions follow one series, including the three in provinces of a state controlled by FRA at peace.
+
+**Part 2, not done** (the run stopped with a power cut, and the maintainer asked not to resume it): put a country
+at war with another (the diplomacy window: right click on a province of the country, then its war button;
+`no_wargoal` first) and cut divisions off (`setcontroller` of their provinces to the enemy) to see how the stored hours
+fall, what the organisation, its cap, the speed and the strength do, and at which stored level the penalties begin.
+Pitfalls found: the hourly saves cost about 60 MB each (45 saves, 2.6 GB: move them to the Recycle Bin); a save of
+the same game hour overwrites the earlier one; the console needs no pause for `savegame`.
